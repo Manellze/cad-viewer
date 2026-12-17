@@ -53,9 +53,12 @@ export function createTopbar(): TopbarElements {
       </button>
       <div class="brand">
         <span class="brand__mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 28 28" fill="none">
-            <path d="M4 22L14 5L24 22" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M8.5 16.5H19.5" stroke="#facc15" stroke-width="2.3" stroke-linecap="round" />
+          <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+            <rect width="64" height="64" rx="14" fill="#091d3d" />
+            <rect x="2" y="2" width="60" height="60" rx="12" stroke="#1d63c8" stroke-width="2" stroke-opacity="0.7" />
+            <path d="M16 46L32 15L48 46" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M23 36H41" stroke="#facc15" stroke-width="5.5" stroke-linecap="round" />
+            <rect x="48" y="8" width="8" height="8" rx="1.5" fill="#facc15" />
           </svg>
         </span>
         <div class="brand__text">
@@ -319,7 +322,7 @@ export function createTopbar(): TopbarElements {
     if (isManagementView) {
       closePerfPopover()
     }
-    brandTitleEl.textContent = isManagementView ? 'AC Gestão de Projetos' : 'AC CAD Viewer'
+    brandTitleEl.textContent = 'AC Gestão de Projetos'
     for (const btn of viewNavButtons) {
       const selected = btn.dataset.appView === view
       btn.classList.toggle('app-view-nav__btn--active', selected)

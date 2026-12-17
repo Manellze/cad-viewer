@@ -318,15 +318,17 @@ export function createLoginView(options: LoginViewOptions): LoginViewController 
           <header class="ac-card-header">
             <div class="ac-brand-lockup">
               <div class="ac-brand-emblem" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 28 28" fill="none">
-                  <path d="M4 22L14 5L24 22" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M8.5 16.5H19.5" stroke="#facc15" stroke-width="2.2" stroke-linecap="round" />
-                  <circle cx="14" cy="5" r="2" fill="#facc15" />
+                <svg width="34" height="34" viewBox="0 0 64 64" fill="none">
+                  <rect width="64" height="64" rx="14" fill="#091d3d" />
+                  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#1d63c8" stroke-width="2" stroke-opacity="0.7" />
+                  <path d="M16 46L32 15L48 46" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M23 36H41" stroke="#facc15" stroke-width="5.5" stroke-linecap="round" />
+                  <rect x="48" y="8" width="8" height="8" rx="1.5" fill="#facc15" />
                 </svg>
               </div>
               <div>
-                <h1 id="login-title" class="ac-card-title">AC Gestão Técnica</h1>
-                <p class="ac-card-subtitle">AC Engenharia • Governança, BIM &amp; Obras</p>
+                <h1 id="login-title" class="ac-card-title">AC Gestão de Projetos</h1>
+                <p class="ac-card-subtitle">AC ENGENHARIA • Governança, BIM &amp; Obras</p>
               </div>
             </div>
             ${isDev ? '<span class="ac-env-pill" data-role="env-badge">DEV</span>' : ''}
