@@ -2,7 +2,7 @@ import './styles/tokens.css'
 import './styles/reset.css'
 import './styles/layout.css'
 
-import { ApiError, getAuthToken, onApiUnauthorized, setAuthToken } from './api/client'
+import { ApiError, onApiUnauthorized, setAuthToken } from './api/client'
 import { can, setPermissionSession } from './auth/permissions'
 import {
   downloadRevisionAsFile,
@@ -1272,14 +1272,8 @@ function bootstrap(): void {
     shell.showLoginScreen('Sessão encerrada ou expirada. Faça login novamente.')
   })
 
-  // Restauração inicial da sessão via GET /api/auth/me (exibe Tela de Login se não autenticado)
+  // Restauração inicial da sessão via Cookie HttpOnly em GET /api/auth/me (exibe Tela de Login se não autenticado)
   void (async () => {
-    if (!getAuthToken()) {
-      saveReturnUrl()
-      setPermissionSession(null)
-      shell.showLoginScreen()
-      return
-    }
     try {
       const me = await fetchAuthMe({ suppressUnauthorizedEvent: true })
       setPermissionSession(me)

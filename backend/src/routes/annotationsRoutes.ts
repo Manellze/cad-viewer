@@ -351,20 +351,27 @@ export async function annotationsRoutes(app: FastifyInstance): Promise<void> {
         )
         const annotation = annRes.rows[0]
 
-        // Resolve usuários mencionados por ID explícito ou por @email / prefixo de email
+        // Resolve usuários mencionados restritos aos membros desta obra ou administradores
         const mentionedUsers: Array<{ id: string; name: string; email: string }> = []
         if (explicitUserIds.length > 0 || mentionTokens.length > 0) {
           const usersRes = await client.query<{ id: string; name: string; email: string }>(
-            `SELECT id, name, email
-             FROM users
-             WHERE is_active = TRUE
+            `SELECT u.id, u.name, u.email
+             FROM users u
+             WHERE u.is_active = TRUE
                AND (
-                 id = ANY($1::uuid[])
-                 OR LOWER(email) = ANY($2::text[])
-                 OR LOWER(split_part(email, '@', 1)) = ANY($2::text[])
-                 OR LOWER(split_part(name, ' ', 1)) = ANY($2::text[])
+                 u.role = 'admin'
+                 OR EXISTS (
+                   SELECT 1 FROM obra_memberships om
+                   WHERE om.obra_id = $3 AND om.user_id = u.id
+                 )
+               )
+               AND (
+                 u.id = ANY($1::uuid[])
+                 OR LOWER(u.email) = ANY($2::text[])
+                 OR LOWER(split_part(u.email, '@', 1)) = ANY($2::text[])
+                 OR LOWER(split_part(u.name, ' ', 1)) = ANY($2::text[])
                )`,
-            [explicitUserIds, mentionTokens]
+            [explicitUserIds, mentionTokens, rev.obra_id]
           )
           for (const mu of usersRes.rows) {
             mentionedUsers.push(mu)

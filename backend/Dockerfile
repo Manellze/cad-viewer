@@ -26,7 +26,9 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/db ./db
 
-RUN mkdir -p /app/storage
+RUN mkdir -p /app/storage && chown -R node:node /app
+
+USER node
 
 EXPOSE 3001
 

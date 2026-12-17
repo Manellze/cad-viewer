@@ -195,6 +195,14 @@ export function createAnnotationsPanel(
     }
   }
 
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+
   const renderMentionChips = (): void => {
     const fragment = document.createDocumentFragment()
     for (const userId of selectedMentionIds) {
@@ -202,10 +210,15 @@ export function createAnnotationsPanel(
       if (!member) continue
       const chip = document.createElement('span')
       chip.className = 'annotation-mention-chip'
-      chip.innerHTML = `
-        <span>@${member.name}</span>
-        <button type="button" data-action="remove-mention" data-user-id="${member.id}" aria-label="Remover menção">×</button>
-      `
+      const labelSpan = document.createElement('span')
+      labelSpan.textContent = `@${member.name}`
+      const removeBtn = document.createElement('button')
+      removeBtn.type = 'button'
+      removeBtn.dataset.action = 'remove-mention'
+      removeBtn.dataset.userId = member.id
+      removeBtn.setAttribute('aria-label', 'Remover menção')
+      removeBtn.textContent = '×'
+      chip.append(labelSpan, removeBtn)
       fragment.appendChild(chip)
     }
     mentionChipsEl.replaceChildren(fragment)
@@ -295,7 +308,7 @@ export function createAnnotationsPanel(
       li.dataset.annotationId = ann.id
 
       const pdfPagePrefix = ann.layer_name?.startsWith('PDF:P')
-        ? `Pág. ${ann.layer_name.slice(5)} · `
+        ? `Pág. ${escapeHtml(ann.layer_name.slice(5))} · `
         : ''
       const coordBadge =
         typeof ann.anchor_x === 'number' && typeof ann.anchor_y === 'number'
@@ -305,7 +318,7 @@ export function createAnnotationsPanel(
       const mentionsHtml =
         ann.mentions && ann.mentions.length > 0
           ? `<div class="annotation-card__mentions">${ann.mentions
-              .map((m) => `<span class="annotation-mention-tag">@${m.name}</span>`)
+              .map((m) => `<span class="annotation-mention-tag">@${escapeHtml(m.name)}</span>`)
               .join('')}</div>`
           : ''
 
@@ -313,15 +326,15 @@ export function createAnnotationsPanel(
         obraId: activeContext?.obraId ?? null,
         disciplineId: activeContext?.disciplineId ?? null
       })
-      const deniedHint = canWriteAnn ? '' : getPermissionDeniedReason('write_annotation')
+      const deniedHint = canWriteAnn ? '' : escapeHtml(getPermissionDeniedReason('write_annotation'))
 
       li.innerHTML = `
         <div class="annotation-card__top">
-          <span class="annotation-card__author">#${num} ${ann.author_name}</span>
+          <span class="annotation-card__author">#${num} ${escapeHtml(ann.author_name)}</span>
           <select
             class="annotation-card__status-select"
             data-action="annotation-status"
-            data-annotation-id="${ann.id}"
+            data-annotation-id="${escapeHtml(ann.id)}"
             aria-label="Status do apontamento #${num}"
             ${canWriteAnn ? '' : `disabled title="${deniedHint}"`}
           >
@@ -397,7 +410,10 @@ export function createAnnotationsPanel(
       members = loadedMembers
       mentionSelect.innerHTML = [
         '<option value="">Mencionar usuário (@)...</option>',
-        ...members.map((m) => `<option value="${m.id}">${m.name} (${m.effectiveRole})</option>`)
+        ...members.map(
+          (m) =>
+            `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.effectiveRole)})</option>`
+        )
       ].join('')
       renderList()
     } catch (err) {

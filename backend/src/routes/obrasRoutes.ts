@@ -650,6 +650,13 @@ export async function obrasRoutes(app: FastifyInstance): Promise<void> {
           ? request.body.approverUserId || null
           : existing.approver_user_id
 
+      if (verifierUserId && !isUuid(verifierUserId)) {
+        throw badRequest('verifierUserId inválido.')
+      }
+      if (approverUserId && !isUuid(approverUserId)) {
+        throw badRequest('approverUserId inválido.')
+      }
+
       const upd = await query(
         `UPDATE obra_folders
          SET is_hidden = $1, approval_mode = $2, verifier_user_id = $3, approver_user_id = $4

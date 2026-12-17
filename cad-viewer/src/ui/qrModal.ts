@@ -69,6 +69,14 @@ export function createQrModal(
 
   let activeContext: ActiveRevisionContext | null = null
 
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+
   const renderQrResult = (result: QrCheckResponse): void => {
     const toneClass = result.isCurrent
       ? 'qr-status--valid'
@@ -83,12 +91,12 @@ export function createQrModal(
     statusCardEl.className = `qr-modal__status-card ${toneClass}`
     statusCardEl.innerHTML = `
       <div class="qr-status__header">
-        <span class="qr-status__badge" data-role="qr-result-status">${result.status}</span>
-        <span class="qr-status__rev">${result.checkedRevision?.revLabel ?? '—'}</span>
+        <span class="qr-status__badge" data-role="qr-result-status">${escapeHtml(result.status)}</span>
+        <span class="qr-status__rev">${escapeHtml(result.checkedRevision?.revLabel ?? '—')}</span>
       </div>
-      <p class="qr-status__message" data-role="qr-result-message">${result.message ?? ''}</p>
+      <p class="qr-status__message" data-role="qr-result-message">${escapeHtml(result.message ?? '')}</p>
       <div class="qr-status__meta">
-        <span>Revisão vigente atual: <strong data-role="qr-current-rev">${currentRevText}</strong></span>
+        <span>Revisão vigente atual: <strong data-role="qr-current-rev">${escapeHtml(currentRevText)}</strong></span>
       </div>
     `
   }
@@ -97,7 +105,7 @@ export function createQrModal(
     if (!activeContext) return
     recheckBtn.disabled = true
     statusCardEl.className = 'qr-modal__status-card'
-    statusCardEl.innerHTML = `<p class="panel-placeholder">Consultando GET /api/qr/${activeContext.qrToken}...</p>`
+    statusCardEl.innerHTML = `<p class="panel-placeholder">Consultando GET /api/qr/${escapeHtml(activeContext.qrToken)}...</p>`
     try {
       const result = await checkQrToken(activeContext.qrToken)
       renderQrResult(result)
@@ -108,7 +116,7 @@ export function createQrModal(
           ? err.message
           : 'Não foi possível consultar a vigência do QR Code.'
       statusCardEl.className = 'qr-modal__status-card qr-status--obsolete'
-      statusCardEl.innerHTML = `<p class="qr-status__message">${msg}</p>`
+      statusCardEl.innerHTML = `<p class="qr-status__message">${escapeHtml(msg)}</p>`
     } finally {
       recheckBtn.disabled = false
     }

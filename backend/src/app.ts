@@ -1,9 +1,12 @@
 import cookie from '@fastify/cookie'
 import cors from '@fastify/cors'
+import helmet from '@fastify/helmet'
 import multipart from '@fastify/multipart'
+import rateLimit from '@fastify/rate-limit'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { config } from './config/env.js'
 import { query } from './db/pool.js'
+import { AUTH_COOKIE_NAME } from './middleware/auth.js'
 import { adminRoutes } from './routes/adminRoutes.js'
 import { annotationsRoutes } from './routes/annotationsRoutes.js'
 import { approvalsRoutes } from './routes/approvalsRoutes.js'
@@ -53,21 +56,105 @@ function isDatabaseUnavailableError(error: unknown): boolean {
   return false
 }
 
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+function parseOriginHost(rawUrl: string): string | null {
+  try {
+    return new URL(rawUrl).origin.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: config.nodeEnv !== 'test',
-    bodyLimit: config.maxUploadBytes
+    trustProxy: true,
+    bodyLimit: 2 * 1024 * 1024 // 2 MB para JSON/texto; uploads de 500 MB passam exclusivamente via multipart
+  })
+
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'same-origin' },
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }, // preserva popup do Google Sign-In
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    hsts: config.nodeEnv === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false
+  })
+
+  await app.register(rateLimit, {
+    global: true,
+    max: 300,
+    timeWindow: '1 minute',
+    allowList: config.nodeEnv === 'test' ? ['127.0.0.1', '::1'] : [],
+    errorResponseBuilder: (_request, context) => ({
+      error: 'RATE_LIMIT_EXCEEDED',
+      message: `Muitas requisições em pouco tempo. Aguarde ${Math.ceil(context.ttl / 1000)}s e tente novamente.`
+    })
   })
 
   await app.register(cors, {
     origin: config.corsOrigin,
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     exposedHeaders: ['Content-Disposition', 'X-File-SHA256']
   })
 
   await app.register(cookie)
+
+  // Proteção CSRF em mutações autenticadas por Cookie HttpOnly (exige Origin confiável ou cabeçalho X-Requested-With)
+  const allowedOrigins = new Set<string>(
+    [parseOriginHost(config.corsOrigin), parseOriginHost(config.appBaseUrl)].filter(
+      (o): o is string => Boolean(o)
+    )
+  )
+  app.addHook('onRequest', async (request, reply) => {
+    if (!MUTATING_METHODS.has(request.method)) return
+    const hasAuthCookie = Boolean(request.cookies?.[AUTH_COOKIE_NAME])
+    const hasBearer =
+      typeof request.headers.authorization === 'string' &&
+      request.headers.authorization.startsWith('Bearer ')
+    if (!hasAuthCookie || hasBearer) return
+
+    const originHeader = request.headers.origin
+    const xRequestedWith = request.headers['x-requested-with']
+    const forwardedHost =
+      (Array.isArray(request.headers['x-forwarded-host'])
+        ? request.headers['x-forwarded-host'][0]
+        : request.headers['x-forwarded-host']) ?? request.headers.host
+    const forwardedProto =
+      (Array.isArray(request.headers['x-forwarded-proto'])
+        ? request.headers['x-forwarded-proto'][0]
+        : request.headers['x-forwarded-proto']) ?? request.protocol
+
+    if (typeof originHeader === 'string' && originHeader.trim()) {
+      const normalizedOrigin = parseOriginHost(originHeader)
+      const sameOrigin = forwardedHost
+        ? `${forwardedProto}://${forwardedHost}`.toLowerCase()
+        : null
+      if (
+        normalizedOrigin &&
+        (allowedOrigins.has(normalizedOrigin) ||
+          (sameOrigin !== null && normalizedOrigin === sameOrigin))
+      ) {
+        return
+      }
+      return reply.code(403).send({
+        error: 'CSRF_ORIGIN_MISMATCH',
+        message: 'Origem da requisição não autorizada.'
+      })
+    }
+
+    if (typeof xRequestedWith === 'string' && xRequestedWith.trim().length > 0) {
+      return
+    }
+
+    return reply.code(403).send({
+      error: 'CSRF_HEADER_REQUIRED',
+      message: 'Cabeçalho de proteção CSRF ausente.'
+    })
+  })
 
   await app.register(multipart, {
     limits: {

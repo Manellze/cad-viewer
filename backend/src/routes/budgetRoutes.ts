@@ -10,6 +10,7 @@ import {
   structureBudgetFromQuantities,
   type BudgetQuantityInput
 } from '../services/budgetAiService.js'
+import { isUuid } from '../types/domain.js'
 import { badRequest } from '../utils/httpError.js'
 
 interface StructureBudgetBody {
@@ -62,9 +63,12 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
 
     let validatedObraId: string | null = null
     if (body.obraId) {
+      if (!isUuid(body.obraId)) throw badRequest('obraId inválido.')
       await assertObraRole(user, body.obraId, ['admin', 'orcamento'])
       validatedObraId = body.obraId
     }
+    const validatedDocId = body.documentId ? (isUuid(body.documentId) ? body.documentId : null) : null
+    const validatedRevId = body.revisionId ? (isUuid(body.revisionId) ? body.revisionId : null) : null
 
     const result = await structureBudgetFromQuantities(sanitized, {
       fileName: body.fileName
@@ -75,8 +79,8 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
         actorId: user.id,
         action: 'BUDGET_AI_STRUCTURED',
         obraId: validatedObraId,
-        documentId: body.documentId ?? null,
-        revisionId: body.revisionId ?? null,
+        documentId: validatedDocId,
+        revisionId: validatedRevId,
         metadata: {
           mode: result.mode,
           modelUsed: result.modelUsed,
@@ -98,13 +102,16 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
     const user = requireAuthUser(request)
     const body = (request.body ?? {}) as ExportBudgetAuditBody
     if (body.obraId) {
+      if (!isUuid(body.obraId)) throw badRequest('obraId inválido.')
       await assertObraRole(user, body.obraId, ['admin', 'orcamento'])
+      const validatedDocId = body.documentId ? (isUuid(body.documentId) ? body.documentId : null) : null
+      const validatedRevId = body.revisionId ? (isUuid(body.revisionId) ? body.revisionId : null) : null
       await recordAuditLog({
         actorId: user.id,
         action: 'BUDGET_REVIEW_CONFIRMED',
         obraId: body.obraId,
-        documentId: body.documentId ?? null,
-        revisionId: body.revisionId ?? null,
+        documentId: validatedDocId,
+        revisionId: validatedRevId,
         metadata: {
           fileName: body.fileName ?? null,
           exportFormat: body.exportFormat ?? 'csv',
@@ -136,6 +143,7 @@ export async function budgetRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (body.obraId) {
+        if (!isUuid(body.obraId)) throw badRequest('obraId inválido.')
         await assertObraRole(user, body.obraId, ['admin', 'orcamento'])
       }
 

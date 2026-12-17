@@ -1,4 +1,13 @@
-const AUTH_TOKEN_STORAGE_KEY = 'ac-cad-viewer:auth-token'
+const LEGACY_AUTH_TOKEN_STORAGE_KEY = 'ac-cad-viewer:auth-token'
+
+// Limpa imediatamente qualquer JWT legado salvo anteriormente no localStorage (migração para Cookie HttpOnly)
+try {
+  window.localStorage.removeItem(LEGACY_AUTH_TOKEN_STORAGE_KEY)
+} catch {
+  // Ignore storage restrictions.
+}
+
+let hasActiveCookieSession = false
 
 export type UnauthorizedListener = (message: string) => void
 
@@ -46,23 +55,15 @@ export function onApiUnauthorized(listener: UnauthorizedListener): () => void {
 }
 
 export function getAuthToken(): string | null {
-  try {
-    const token = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
-    return token && token.trim().length > 0 ? token.trim() : null
-  } catch {
-    return null
-  }
+  return hasActiveCookieSession ? 'http-only-session' : null
 }
 
 export function setAuthToken(token: string | null): void {
+  hasActiveCookieSession = Boolean(token && token.trim().length > 0)
   try {
-    if (token && token.trim().length > 0) {
-      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token.trim())
-    } else {
-      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
-    }
+    window.localStorage.removeItem(LEGACY_AUTH_TOKEN_STORAGE_KEY)
   } catch {
-    // Ignore storage quota/privacy restrictions.
+    // Ignore storage restrictions.
   }
 }
 
@@ -114,16 +115,11 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 
 function buildHeaders(options: RequestOptions, isJsonBody: boolean): Record<string, string> {
   const headers: Record<string, string> = {
+    'X-Requested-With': 'AC-Gestao-Projetos',
     ...(options.headers ?? {})
   }
   if (isJsonBody) {
     headers['Content-Type'] = 'application/json'
-  }
-  if (!options.skipAuth) {
-    const token = getAuthToken()
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
   }
   return headers
 }

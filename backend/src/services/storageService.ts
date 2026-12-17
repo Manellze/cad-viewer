@@ -16,6 +16,78 @@ export interface StoredFileResult {
 const ALLOWED_CAD_EXTENSIONS = new Set(['.dwg', '.dxf', '.pdf', '.ifc'])
 const ALLOWED_MARKUP_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.pdf'])
 
+export function sanitizeFilenameForHeader(rawName: string, fallback = 'arquivo'): string {
+  const base = path.basename(rawName || '').replace(/[\r\n"]/g, '').trim()
+  const safe = base.replace(/[^\w.\- ()[\]]+/g, '_')
+  return safe || fallback
+}
+
+export function validateFileMagicBytes(ext: string, header: Buffer): void {
+  const lowerExt = ext.toLowerCase()
+  if (lowerExt === '.pdf') {
+    if (header.length < 5 || header.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw badRequest('O conteúdo do arquivo não corresponde a um PDF válido.')
+    }
+    return
+  }
+  if (lowerExt === '.png') {
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    if (header.length < 8 || !header.subarray(0, 8).equals(pngSig)) {
+      throw badRequest('O conteúdo do arquivo não corresponde a uma imagem PNG válida.')
+    }
+    return
+  }
+  if (lowerExt === '.jpg' || lowerExt === '.jpeg') {
+    if (header.length < 3 || header[0] !== 0xff || header[1] !== 0xd8 || header[2] !== 0xff) {
+      throw badRequest('O conteúdo do arquivo não corresponde a uma imagem JPEG válida.')
+    }
+    return
+  }
+  if (lowerExt === '.webp') {
+    if (
+      header.length < 12 ||
+      header.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+      header.subarray(8, 12).toString('ascii') !== 'WEBP'
+    ) {
+      throw badRequest('O conteúdo do arquivo não corresponde a uma imagem WebP válida.')
+    }
+    return
+  }
+  if (lowerExt === '.dwg') {
+    const sig6 = header.subarray(0, 6).toString('ascii')
+    if (header.length < 6 || (!sig6.startsWith('AC10') && !sig6.startsWith('AC1.') && !sig6.startsWith('MC0.'))) {
+      throw badRequest('O conteúdo do arquivo não corresponde a um desenho DWG válido.')
+    }
+    return
+  }
+  if (lowerExt === '.ifc') {
+    const headStr = header.subarray(0, 128).toString('utf8').replace(/^\uFEFF/, '').trimStart()
+    if (!headStr.startsWith('ISO-10303-21;')) {
+      throw badRequest('O conteúdo do arquivo não corresponde a um modelo IFC (STEP) válido.')
+    }
+    return
+  }
+  if (lowerExt === '.dxf') {
+    const headAscii = header.subarray(0, 22).toString('ascii')
+    if (headAscii.startsWith('AutoCAD Binary DXF')) {
+      return
+    }
+    const sample = header.subarray(0, 256)
+    if (sample.includes(0x00)) {
+      throw badRequest('O conteúdo do arquivo DXF contém bytes binários inválidos.')
+    }
+    const textStart = sample.toString('utf8').replace(/^\uFEFF/, '').trimStart().toLowerCase()
+    if (
+      textStart.startsWith('<!doctype') ||
+      textStart.startsWith('<html') ||
+      textStart.startsWith('<svg') ||
+      textStart.startsWith('<script')
+    ) {
+      throw badRequest('O conteúdo do arquivo não corresponde a um desenho DXF válido.')
+    }
+  }
+}
+
 export function validateMarkupFilename(rawName: string): { safeName: string; ext: string; mimeType: string } {
   const baseName = path.basename(rawName || '').trim()
   const ext = path.extname(baseName).toLowerCase()
@@ -51,6 +123,9 @@ export async function saveMarkupFileImmutable(
   const hash = crypto.createHash('sha256')
   const writeStream = fs.createWriteStream(targetPath, { flags: 'wx' })
   let totalBytes = 0
+  let magicValidated = false
+  const headerChunks: Buffer[] = []
+  let headerCollected = 0
 
   try {
     for await (const chunk of stream) {
@@ -60,6 +135,15 @@ export async function saveMarkupFileImmutable(
         throw badRequest(
           `Arquivo excede o limite máximo permitido (${Math.round(config.maxUploadBytes / (1024 * 1024))} MB).`
         )
+      }
+      if (!magicValidated) {
+        headerChunks.push(buf)
+        headerCollected += buf.length
+        if (headerCollected >= 64) {
+          validateFileMagicBytes(ext, Buffer.concat(headerChunks))
+          magicValidated = true
+          headerChunks.length = 0
+        }
       }
       hash.update(buf)
       if (!writeStream.write(buf)) {
@@ -76,6 +160,9 @@ export async function saveMarkupFileImmutable(
 
     if (totalBytes === 0) {
       throw badRequest('O arquivo enviado está vazio.')
+    }
+    if (!magicValidated) {
+      validateFileMagicBytes(ext, Buffer.concat(headerChunks))
     }
 
     return {
@@ -133,6 +220,9 @@ export async function saveCadFileImmutable(
   const hash = crypto.createHash('sha256')
   const writeStream = fs.createWriteStream(targetPath, { flags: 'wx' })
   let totalBytes = 0
+  let magicValidated = false
+  const headerChunks: Buffer[] = []
+  let headerCollected = 0
 
   try {
     for await (const chunk of stream) {
@@ -142,6 +232,15 @@ export async function saveCadFileImmutable(
         throw badRequest(
           `Arquivo excede o limite máximo permitido (${Math.round(config.maxUploadBytes / (1024 * 1024))} MB).`
         )
+      }
+      if (!magicValidated) {
+        headerChunks.push(buf)
+        headerCollected += buf.length
+        if (headerCollected >= 256) {
+          validateFileMagicBytes(ext, Buffer.concat(headerChunks))
+          magicValidated = true
+          headerChunks.length = 0
+        }
       }
       hash.update(buf)
       if (!writeStream.write(buf)) {
@@ -158,6 +257,9 @@ export async function saveCadFileImmutable(
 
     if (totalBytes === 0) {
       throw badRequest('O arquivo CAD enviado está vazio.')
+    }
+    if (!magicValidated) {
+      validateFileMagicBytes(ext, Buffer.concat(headerChunks))
     }
 
     return {

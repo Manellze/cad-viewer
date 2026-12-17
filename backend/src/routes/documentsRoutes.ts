@@ -12,9 +12,18 @@ import {
   convertAdHocDwgBufferToDxf,
   resolveRevisionAsAsciiDxf
 } from '../services/dwgToDxfService.js'
-import { openCadFileStream, saveCadFileImmutable } from '../services/storageService.js'
+import {
+  openCadFileStream,
+  sanitizeFilenameForHeader,
+  saveCadFileImmutable,
+  validateFileMagicBytes
+} from '../services/storageService.js'
 import { isUserRole, isUuid, type UserRole } from '../types/domain.js'
-import { badRequest, conflict, notFound } from '../utils/httpError.js'
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../utils/httpError.js'
+
+const MAX_CONCURRENT_ADHOC_DWG = 2
+const MAX_ADHOC_DWG_BYTES = 100 * 1024 * 1024
+let activeAdHocDwgConversions = 0
 
 interface CreateDocumentBody {
   disciplineId?: string
@@ -269,7 +278,7 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       await resolveObraAccess(user, doc.obra_id, doc.discipline_id)
 
       const revRes = await query(
-        `SELECT r.id, r.document_id, r.rev_label, r.seq_number, r.status, r.file_key, r.file_name,
+        `SELECT r.id, r.document_id, r.rev_label, r.seq_number, r.status, r.file_name,
                 r.file_size_bytes, r.file_sha256, r.qr_token, r.uploaded_by,
                 u.name AS uploaded_by_name,
                 r.uploaded_at, r.approved_at,
@@ -570,7 +579,13 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       throw notFound('Revisão não encontrada.')
     }
 
-    await resolveObraAccess(user, rev.obra_id, rev.discipline_id)
+    const access = await resolveObraAccess(user, rev.obra_id, rev.discipline_id)
+    if (
+      (access.effectiveRole === 'obra' || access.effectiveRole === 'leitor') &&
+      (rev.status === 'draft' || rev.status === 'rejected')
+    ) {
+      throw forbidden('Perfil de campo/leitor só pode acessar revisões liberadas ou em circulação.')
+    }
 
     const etag = `"${rev.file_sha256}"`
     const rawIfNoneMatch = request.headers?.['if-none-match']
@@ -598,12 +613,15 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       }
     }).catch(() => {})
 
+    const safeHeaderFileName = sanitizeFilenameForHeader(rev.file_name, 'desenho')
     reply.header('Content-Type', 'application/octet-stream')
     reply.header('Content-Length', String(sizeBytes))
     reply.header('X-File-SHA256', rev.file_sha256)
+    reply.header('X-Content-Type-Options', 'nosniff')
+    reply.header('Content-Security-Policy', "default-src 'none'; sandbox")
     reply.header(
       'Content-Disposition',
-      `${isInline ? 'inline' : 'attachment'}; filename="${rev.file_name}"`
+      `${isInline ? 'inline' : 'attachment'}; filename="${safeHeaderFileName}"`
     )
     return reply.send(stream)
   }
@@ -623,7 +641,10 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
   // GET /api/revisions/:revId/dxf — converte automaticamente .dwg -> DXF ASCII (com cache por revisão)
   app.get<{ Params: { revId: string } }>(
     '/api/revisions/:revId/dxf',
-    { preHandler: [authenticate] },
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } }
+    },
     async (request, reply) => {
       const user = requireAuthUser(request)
       const { revId } = request.params
@@ -673,12 +694,14 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       })
       const convertMs = Math.round(performance.now() - t0)
 
-      const dxfName = rev.file_name.replace(/\.dwg$/i, '.dxf')
+      const dxfName = sanitizeFilenameForHeader(rev.file_name.replace(/\.dwg$/i, '.dxf'), 'desenho.dxf')
       reply.header('Content-Type', 'application/dxf; charset=utf-8')
       reply.header('Content-Length', String(converted.sizeBytes))
       reply.header('X-DWG-Converter', converted.converter)
       reply.header('X-DWG-Cache', converted.cached ? 'hit' : 'miss')
       reply.header('X-Convert-Ms', String(convertMs))
+      reply.header('X-Content-Type-Options', 'nosniff')
+      reply.header('Content-Security-Policy', "default-src 'none'; sandbox")
       reply.header('Content-Disposition', `inline; filename="${dxfName}"`)
       return reply.send(fs.createReadStream(converted.dxfPath))
     }
@@ -687,9 +710,19 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
   // POST /api/compare/convert-dwg — converte arquivo .dwg avulso em DXF ASCII para comparativo local
   app.post(
     '/api/compare/convert-dwg',
-    { preHandler: [authenticate] },
+    {
+      preHandler: [authenticate],
+      config: { rateLimit: { max: 6, timeWindow: '1 minute' } }
+    },
     async (request, reply) => {
       requireAuthUser(request)
+      if (activeAdHocDwgConversions >= MAX_CONCURRENT_ADHOC_DWG) {
+        throw new HttpError(
+          429,
+          'TOO_MANY_CONVERSIONS',
+          'Muitas conversões DWG simultâneas em andamento. Aguarde alguns segundos e tente novamente.'
+        )
+      }
       const filePart = await request.file()
       if (!filePart) {
         throw badRequest('Envie o arquivo .dwg em multipart/form-data.')
@@ -697,14 +730,41 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       if (!filePart.filename.toLowerCase().endsWith('.dwg')) {
         throw badRequest('Apenas arquivos .dwg podem ser convertidos nesta rota.')
       }
-      const dwgBuffer = await filePart.toBuffer()
-      const converted = await convertAdHocDwgBufferToDxf(dwgBuffer)
-      const dxfName = filePart.filename.replace(/\.dwg$/i, '.dxf')
+      const chunks: Buffer[] = []
+      let totalSize = 0
+      for await (const chunk of filePart.file) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        totalSize += buf.length
+        if (totalSize > MAX_ADHOC_DWG_BYTES) {
+          throw badRequest('Arquivo DWG avulso excede o limite de 100 MB para conversão instantânea.')
+        }
+        chunks.push(buf)
+      }
+      if (totalSize === 0) {
+        throw badRequest('O arquivo DWG enviado está vazio.')
+      }
+      const dwgBuffer = Buffer.concat(chunks)
+      validateFileMagicBytes('.dwg', dwgBuffer)
+
+      activeAdHocDwgConversions += 1
+      let converted
+      try {
+        converted = await convertAdHocDwgBufferToDxf(dwgBuffer)
+      } finally {
+        activeAdHocDwgConversions = Math.max(0, activeAdHocDwgConversions - 1)
+      }
+
+      const dxfName = sanitizeFilenameForHeader(
+        filePart.filename.replace(/\.dwg$/i, '.dxf'),
+        'comparativo.dxf'
+      )
 
       reply.header('Content-Type', 'application/dxf; charset=utf-8')
       reply.header('Content-Length', String(converted.sizeBytes))
       reply.header('X-DWG-Converter', converted.converter)
       reply.header('X-DWG-Cache', converted.cached ? 'hit' : 'miss')
+      reply.header('X-Content-Type-Options', 'nosniff')
+      reply.header('Content-Security-Policy', "default-src 'none'; sandbox")
       reply.header('Content-Disposition', `inline; filename="${dxfName}"`)
       return reply.send(fs.createReadStream(converted.dxfPath))
     }
@@ -749,6 +809,10 @@ export async function documentsRoutes(app: FastifyInstance): Promise<void> {
       }
 
       await resolveObraAccess(user, baseRev.obra_id, baseRev.discipline_id)
+      await resolveObraAccess(user, targetRev.obra_id, targetRev.discipline_id)
+      if (baseRev.obra_id !== targetRev.obra_id) {
+        throw forbidden('Não é permitido comparar revisões pertencentes a obras diferentes.')
+      }
 
       const auditId = await recordAuditLog({
         actorId: user.id,

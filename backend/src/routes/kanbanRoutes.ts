@@ -640,16 +640,23 @@ export async function kanbanRoutes(app: FastifyInstance): Promise<void> {
           try {
             const uniqueTokens = Array.from(new Set(mentionMatches))
             const usersRes = await query<{ id: string; name: string; email: string }>(
-              `SELECT id, name, email
-               FROM users
-               WHERE is_active = TRUE
-                 AND id <> $1
+              `SELECT u.id, u.name, u.email
+               FROM users u
+               WHERE u.is_active = TRUE
+                 AND u.id <> $1
                  AND (
-                   LOWER(email) = ANY($2::text[])
-                   OR LOWER(split_part(email, '@', 1)) = ANY($2::text[])
-                   OR LOWER(split_part(name, ' ', 1)) = ANY($2::text[])
+                   u.role = 'admin'
+                   OR EXISTS (
+                     SELECT 1 FROM obra_memberships om
+                     WHERE om.obra_id = $3 AND om.user_id = u.id
+                   )
+                 )
+                 AND (
+                   LOWER(u.email) = ANY($2::text[])
+                   OR LOWER(split_part(u.email, '@', 1)) = ANY($2::text[])
+                   OR LOWER(split_part(u.name, ' ', 1)) = ANY($2::text[])
                  )`,
-              [user.id, uniqueTokens]
+              [user.id, uniqueTokens, task.obra_id]
             )
             if (usersRes.rows.length === 0) return
 

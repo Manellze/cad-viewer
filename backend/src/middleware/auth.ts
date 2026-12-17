@@ -51,7 +51,9 @@ export async function authenticate(
 
   let decoded: TokenPayload
   try {
-    decoded = jwt.verify(token, config.jwtSecret) as TokenPayload
+    decoded = jwt.verify(token, config.jwtSecret, {
+      algorithms: ['HS256']
+    }) as TokenPayload
   } catch {
     throw unauthorized('Token inválido ou expirado.')
   }

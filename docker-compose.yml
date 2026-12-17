@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-accad}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-troque_esta_senha_forte}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}
       POSTGRES_DB: ${POSTGRES_DB:-accad_platform}
     ports:
       - "127.0.0.1:${HOST_PORT_DB:-5446}:5432"
@@ -29,8 +29,10 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 3001
-      DATABASE_URL: postgresql://${POSTGRES_USER:-accad}:${POSTGRES_PASSWORD:-troque_esta_senha_forte}@postgres:5432/${POSTGRES_DB:-accad_platform}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-accad}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}@postgres:5432/${POSTGRES_DB:-accad_platform}
       STORAGE_DIR: /app/storage
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${HOST_PORT_BACKEND:-8091}:3001"
     volumes:
@@ -45,6 +47,8 @@ services:
       dockerfile: Dockerfile
     container_name: accad-frontend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${HOST_PORT_FRONTEND:-8092}:80"
     depends_on:

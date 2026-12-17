@@ -5,6 +5,7 @@ import { recordAuditLog } from '../services/auditService.js'
 import {
   deleteStoredCadFile,
   openCadFileStream,
+  sanitizeFilenameForHeader,
   saveMarkupFileImmutable
 } from '../services/storageService.js'
 import { badRequest, forbidden, notFound } from '../utils/httpError.js'
@@ -118,10 +119,12 @@ export async function planMarkupsRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const fields = filePart.fields as Record<string, { value?: unknown } | undefined>
-      const rawTitle = typeof fields?.title?.value === 'string' ? fields.title.value.trim() : ''
+      const rawTitle =
+        typeof fields?.title?.value === 'string' ? fields.title.value.trim().slice(0, 240) : ''
       const rawPageCount =
         typeof fields?.pageCount?.value === 'string' ? Number.parseInt(fields.pageCount.value, 10) : 1
-      const pageCount = Number.isFinite(rawPageCount) && rawPageCount >= 1 ? rawPageCount : 1
+      const pageCount =
+        Number.isFinite(rawPageCount) && rawPageCount >= 1 ? Math.min(rawPageCount, 500) : 1
 
       const stored = await saveMarkupFileImmutable(filePart.file, filePart.filename)
       const title = rawTitle || stored.fileName.replace(/\.[^.]+$/, '')
@@ -217,9 +220,12 @@ export async function planMarkupsRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const { stream, sizeBytes } = await openCadFileStream(doc.file_key)
+      const safeHeaderFileName = sanitizeFilenameForHeader(doc.file_name, 'planta')
       reply.header('Content-Type', doc.mime_type || 'application/octet-stream')
       reply.header('Content-Length', String(sizeBytes))
-      reply.header('Content-Disposition', `inline; filename="${doc.file_name.replace(/"/g, '')}"`)
+      reply.header('X-Content-Type-Options', 'nosniff')
+      reply.header('Content-Security-Policy', "default-src 'none'; sandbox")
+      reply.header('Content-Disposition', `inline; filename="${safeHeaderFileName}"`)
       return reply.send(stream)
     }
   )

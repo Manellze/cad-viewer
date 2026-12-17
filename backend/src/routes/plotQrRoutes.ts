@@ -189,7 +189,10 @@ export async function plotQrRoutes(app: FastifyInstance): Promise<void> {
    * Consulta pública (ou autenticada) de status via QR Code de prancha plotada.
    * Aceita tanto o qr_token da revisão quanto o qr_token do documento e registra QR_CHECKED.
    */
-  app.get<{ Params: { token: string } }>('/api/qr/:token', async (request) => {
+  app.get<{ Params: { token: string } }>(
+    '/api/qr/:token',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request) => {
     const token = request.params.token?.trim() ?? ''
     if (!token || token.length < 8) {
       throw badRequest('Token QR inválido.')
@@ -377,5 +380,6 @@ export async function plotQrRoutes(app: FastifyInstance): Promise<void> {
           }
         : null
     }
-  })
+    }
+  )
 }

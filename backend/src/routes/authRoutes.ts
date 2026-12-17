@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs'
 import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import { OAuth2Client } from 'google-auth-library'
 import jwt, { type SignOptions } from 'jsonwebtoken'
 import { config } from '../config/env.js'
 import { query } from '../db/pool.js'
@@ -8,6 +9,23 @@ import { AUTH_COOKIE_NAME, authenticate, requireAuthUser } from '../middleware/a
 import { recordAuditLog } from '../services/auditService.js'
 import type { UserRole } from '../types/domain.js'
 import { badRequest, unauthorized } from '../utils/httpError.js'
+
+const googleOAuthClient = new OAuth2Client()
+const VALID_GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com'])
+const AUTH_RATE_LIMIT = { max: 20, timeWindow: '1 minute' } as const
+
+function parseJwtMaxAgeSeconds(expiresIn: string): number {
+  const trimmed = expiresIn.trim().toLowerCase()
+  const match = /^(\d+)\s*([smhd])?$/.exec(trimmed)
+  if (!match) return 8 * 60 * 60
+  const val = Number.parseInt(match[1], 10)
+  const unit = match[2] ?? 's'
+  if (!Number.isFinite(val) || val <= 0) return 8 * 60 * 60
+  if (unit === 'd') return val * 86400
+  if (unit === 'h') return val * 3600
+  if (unit === 'm') return val * 60
+  return val
+}
 
 interface LoginBody {
   email?: string
@@ -31,9 +49,14 @@ interface LocalLoginBody {
 function issueUserSession(
   user: { id: string; name: string; email: string; role: UserRole },
   reply: { setCookie: (name: string, val: string, opts: Record<string, unknown>) => unknown }
-): { token: string; user: { id: string; name: string; email: string; role: UserRole } } {
+): {
+  authenticated: true
+  token?: string
+  user: { id: string; name: string; email: string; role: UserRole }
+} {
   const jti = crypto.randomUUID()
   const signOptions: SignOptions = {
+    algorithm: 'HS256',
     expiresIn: config.jwtExpiresIn as SignOptions['expiresIn'],
     jwtid: jti
   }
@@ -49,15 +72,20 @@ function issueUserSession(
     signOptions
   )
 
+  const maxAgeSeconds = parseJwtMaxAgeSeconds(config.jwtExpiresIn)
+
   reply.setCookie(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: config.cookieSecure,
-    path: '/'
+    path: '/',
+    maxAge: maxAgeSeconds
   })
 
+  // Em produção o JWT permanece exclusivamente no cookie HttpOnly (não é exposto no JSON)
   return {
-    token,
+    authenticated: true,
+    ...(config.nodeEnv !== 'production' ? { token } : {}),
     user: {
       id: user.id,
       name: user.name,
@@ -75,44 +103,69 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     sessionDuration: config.jwtExpiresIn
   }))
 
-  // POST /api/auth/google — autenticação oficial via Google OAuth (ID Token)
-  app.post<{ Body: GoogleLoginBody }>('/api/auth/google', async (request, reply) => {
-    const idToken = request.body?.idToken?.trim() ?? ''
-    if (!idToken) {
-      throw badRequest('Token Google OAuth ("idToken") é obrigatório.')
-    }
-
-    let googleData: {
-      sub?: string
-      email?: string
-      email_verified?: string
-      name?: string
-      picture?: string
-      aud?: string
-    }
-    try {
-      const resp = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
-      )
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`)
+  // POST /api/auth/google — autenticação oficial via Google OAuth (ID Token validado via JWKS)
+  app.post<{ Body: GoogleLoginBody }>(
+    '/api/auth/google',
+    { config: { rateLimit: AUTH_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!config.googleClientId) {
+        throw unauthorized(
+          'Autenticação Google não configurada no servidor (GOOGLE_CLIENT_ID ausente).'
+        )
       }
-      googleData = (await resp.json()) as typeof googleData
-    } catch {
-      throw unauthorized('Token do Google inválido ou expirado. Tente entrar novamente.')
-    }
 
-    if (config.googleClientId && googleData.aud !== config.googleClientId) {
-      throw unauthorized('Token do Google não corresponde ao cliente configurado.')
-    }
+      const idToken = request.body?.idToken?.trim() ?? ''
+      if (!idToken) {
+        throw badRequest('Token Google OAuth ("idToken") é obrigatório.')
+      }
 
-    const email = googleData.email?.trim().toLowerCase() ?? ''
-    const sub = googleData.sub?.trim() ?? ''
-    const displayName = googleData.name?.trim() || email.split('@')[0] || 'Usuário Google'
-    const avatarUrl = googleData.picture?.trim() || null
-    if (!email || !sub) {
-      throw unauthorized('Conta Google sem e-mail válido.')
-    }
+      let payload:
+        | {
+            sub?: string
+            email?: string
+            email_verified?: boolean
+            name?: string
+            picture?: string
+            aud?: string | string[]
+            iss?: string
+          }
+        | undefined
+      try {
+        const ticket = await googleOAuthClient.verifyIdToken({
+          idToken,
+          audience: config.googleClientId
+        })
+        payload = ticket.getPayload()
+      } catch {
+        throw unauthorized('Token do Google inválido ou expirado. Tente entrar novamente.')
+      }
+
+      if (!payload) {
+        throw unauthorized('Payload do token Google inválido.')
+      }
+
+      if (!payload.iss || !VALID_GOOGLE_ISSUERS.has(payload.iss)) {
+        throw unauthorized('Emissor do token Google não autorizado.')
+      }
+
+      const audMatches = Array.isArray(payload.aud)
+        ? payload.aud.includes(config.googleClientId)
+        : payload.aud === config.googleClientId
+      if (!audMatches) {
+        throw unauthorized('Token do Google não corresponde ao cliente configurado.')
+      }
+
+      if (payload.email_verified !== true) {
+        throw unauthorized('A conta Google precisa ter um e-mail verificado para acessar.')
+      }
+
+      const email = payload.email?.trim().toLowerCase() ?? ''
+      const sub = payload.sub?.trim() ?? ''
+      const displayName = payload.name?.trim() || email.split('@')[0] || 'Usuário Google'
+      const avatarUrl = payload.picture?.trim() || null
+      if (!email || !sub) {
+        throw unauthorized('Conta Google sem e-mail válido.')
+      }
 
     const existingRes = await query<{
       id: string
@@ -174,7 +227,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     })
 
     return issueUserSession(user, reply)
-  })
+    }
+  )
 
   // GET /api/auth/dev-users — lista usuários ativos para seletor rápido em DEV (sem expor hashes)
   app.get('/api/auth/dev-users', async () => {
@@ -201,7 +255,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // POST /api/auth/local-login — login local por e-mail/usuário + senha (exclusivo para DEV)
-  app.post<{ Body: LocalLoginBody }>('/api/auth/local-login', async (request, reply) => {
+  app.post<{ Body: LocalLoginBody }>(
+    '/api/auth/local-login',
+    { config: { rateLimit: AUTH_RATE_LIMIT } },
+    async (request, reply) => {
     if (config.nodeEnv === 'production') {
       throw unauthorized('Login por senha local desabilitado em produção. Utilize Google Auth.')
     }
@@ -253,7 +310,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       { id: user.id, name: user.name, email: user.email, role: user.role },
       reply
     )
-  })
+    }
+  )
 
   // POST /api/auth/dev-admin-login — acesso rápido exclusivo para ambiente local/DEV
   app.post<{ Body: DevAdminLoginBody }>('/api/auth/dev-admin-login', async (request, reply) => {
@@ -290,81 +348,56 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return issueUserSession(user, reply)
   })
 
-  app.post<{ Body: LoginBody }>('/api/auth/login', async (request, reply) => {
-    if (config.nodeEnv === 'production') {
-      throw unauthorized('Em produção, utilize exclusivamente o login com Google Auth.')
-    }
-    const email = request.body?.email?.trim().toLowerCase() ?? ''
-    const password = request.body?.password ?? ''
-
-    if (!email || !password) {
-      throw badRequest('Informe e-mail e senha para entrar.')
-    }
-
-    const res = await query<{
-      id: string
-      name: string
-      email: string
-      password_hash: string
-      role: UserRole
-      is_active: boolean
-    }>(
-      `SELECT id, name, email, password_hash, role, is_active
-       FROM users
-       WHERE LOWER(email) = $1`,
-      [email]
-    )
-
-    const user = res.rows[0]
-    if (!user || !user.is_active) {
-      throw unauthorized('Credenciais inválidas ou usuário inativo.')
-    }
-
-    const passwordMatches = await bcrypt.compare(password, user.password_hash)
-    if (!passwordMatches) {
-      throw unauthorized('Credenciais inválidas ou usuário inativo.')
-    }
-
-    const jti = crypto.randomUUID()
-    const signOptions: SignOptions = {
-      expiresIn: config.jwtExpiresIn as SignOptions['expiresIn'],
-      jwtid: jti
-    }
-
-    const token = jwt.sign(
-      {
-        sub: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role
-      },
-      config.jwtSecret,
-      signOptions
-    )
-
-    await recordAuditLog({
-      actorId: user.id,
-      action: 'AUTH_LOGIN',
-      metadata: { ip: request.ip, email: user.email }
-    })
-
-    reply.setCookie(AUTH_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.cookieSecure,
-      path: '/'
-    })
-
-    return {
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role
+  app.post<{ Body: LoginBody }>(
+    '/api/auth/login',
+    { config: { rateLimit: AUTH_RATE_LIMIT } },
+    async (request, reply) => {
+      if (config.nodeEnv === 'production') {
+        throw unauthorized('Em produção, utilize exclusivamente o login com Google Auth.')
       }
+      const email = request.body?.email?.trim().toLowerCase() ?? ''
+      const password = request.body?.password ?? ''
+
+      if (!email || !password) {
+        throw badRequest('Informe e-mail e senha para entrar.')
+      }
+
+      const res = await query<{
+        id: string
+        name: string
+        email: string
+        password_hash: string
+        role: UserRole
+        is_active: boolean
+      }>(
+        `SELECT id, name, email, password_hash, role, is_active
+         FROM users
+         WHERE LOWER(email) = $1`,
+        [email]
+      )
+
+      const user = res.rows[0]
+      if (!user || !user.is_active) {
+        throw unauthorized('Credenciais inválidas ou usuário inativo.')
+      }
+
+      const passwordMatches = await bcrypt.compare(password, user.password_hash)
+      if (!passwordMatches) {
+        throw unauthorized('Credenciais inválidas ou usuário inativo.')
+      }
+
+      await recordAuditLog({
+        actorId: user.id,
+        action: 'AUTH_LOGIN',
+        metadata: { ip: request.ip, email: user.email }
+      })
+
+      return issueUserSession(
+        { id: user.id, name: user.name, email: user.email, role: user.role },
+        reply
+      )
     }
-  })
+  )
 
   app.post(
     '/api/auth/logout',
@@ -388,7 +421,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         metadata: { jti: user.jti }
       })
 
-      reply.clearCookie(AUTH_COOKIE_NAME, { path: '/' })
+      reply.clearCookie(AUTH_COOKIE_NAME, {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: config.cookieSecure
+      })
       return { ok: true, message: 'Logout realizado com sucesso.' }
     }
   )

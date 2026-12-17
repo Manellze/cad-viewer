@@ -38,7 +38,8 @@ export interface AuthMeResponse {
 }
 
 export interface LoginResponse {
-  token: string
+  authenticated?: boolean
+  token?: string
   user: PlatformUser
 }
 
@@ -91,7 +92,7 @@ export interface RevisionItem {
   rev_label: string
   seq_number: number
   status: RevisionStatus
-  file_key: string
+  file_key?: string
   file_name: string
   file_size_bytes: string | number
   file_sha256: string
@@ -206,7 +207,7 @@ export async function loginPlatform(email: string, password: string): Promise<Lo
     body: { email, password },
     skipAuth: true
   })
-  setAuthToken(data.token)
+  setAuthToken(data.token ?? 'http-only-session')
   return data
 }
 
@@ -221,9 +222,11 @@ export async function logoutPlatform(): Promise<void> {
 export async function fetchAuthMe(options?: {
   suppressUnauthorizedEvent?: boolean
 }): Promise<AuthMeResponse> {
-  return apiRequestJson<AuthMeResponse>('/api/auth/me', {
+  const me = await apiRequestJson<AuthMeResponse>('/api/auth/me', {
     suppressUnauthorizedEvent: options?.suppressUnauthorizedEvent
   })
+  setAuthToken('http-only-session')
+  return me
 }
 
 export async function loginLocalDev(
@@ -236,7 +239,7 @@ export async function loginLocalDev(
     skipAuth: true,
     suppressUnauthorizedEvent: true
   })
-  setAuthToken(data.token)
+  setAuthToken(data.token ?? 'http-only-session')
   return data
 }
 
@@ -701,7 +704,7 @@ export async function loginWithGoogleToken(idToken: string): Promise<LoginRespon
     body: { idToken },
     skipAuth: true
   })
-  setAuthToken(data.token)
+  setAuthToken(data.token ?? 'http-only-session')
   return data
 }
 
@@ -711,7 +714,7 @@ export async function loginDevAdmin(email = 'admin@local'): Promise<LoginRespons
     body: { email },
     skipAuth: true
   })
-  setAuthToken(data.token)
+  setAuthToken(data.token ?? 'http-only-session')
   return data
 }
 

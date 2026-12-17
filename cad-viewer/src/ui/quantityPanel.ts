@@ -190,10 +190,13 @@ export function createQuantityPanel(
     const heading = document.createElement('div')
     heading.className = 'quantity-group-section__header'
     const totalCount = groups.reduce((acc, g) => acc + g.count, 0)
-    heading.innerHTML = `
-      <span class="quantity-group-section__title">${title}</span>
-      <span class="quantity-group-section__count">${totalCount}</span>
-    `
+    const headingTitle = document.createElement('span')
+    headingTitle.className = 'quantity-group-section__title'
+    headingTitle.textContent = title
+    const headingCount = document.createElement('span')
+    headingCount.className = 'quantity-group-section__count'
+    headingCount.textContent = String(totalCount)
+    heading.append(headingTitle, headingCount)
     wrapper.appendChild(heading)
 
     const list = document.createElement('ul')
@@ -218,11 +221,16 @@ export function createQuantityPanel(
       mainBtn.dataset.action = 'quantity-select'
       mainBtn.dataset.selectKey = groupSelectKey
       mainBtn.title = `Destacar ${group.count} ocorrência(s) de ${group.name} no desenho`
-      mainBtn.innerHTML = `
-        <span class="quantity-item__name">${group.name}</span>
-        <span class="quantity-item__type">${group.rawType}</span>
-        <span class="quantity-item__count">${group.count}</span>
-      `
+      const nameSpan = document.createElement('span')
+      nameSpan.className = 'quantity-item__name'
+      nameSpan.textContent = group.name
+      const typeSpan = document.createElement('span')
+      typeSpan.className = 'quantity-item__type'
+      typeSpan.textContent = group.rawType
+      const countSpan = document.createElement('span')
+      countSpan.className = 'quantity-item__count'
+      countSpan.textContent = String(group.count)
+      mainBtn.append(nameSpan, typeSpan, countSpan)
       li.appendChild(mainBtn)
 
       if (group.byLayer.length > 0) {
