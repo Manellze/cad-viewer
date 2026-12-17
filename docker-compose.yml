@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: accad-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-accad}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-troque_esta_senha_forte}
+      POSTGRES_DB: ${POSTGRES_DB:-accad_platform}
+    ports:
+      - "127.0.0.1:${HOST_PORT_DB:-5446}:5432"
+    volumes:
+      - accad_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-accad} -d ${POSTGRES_DB:-accad_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: accad-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-accad}:${POSTGRES_PASSWORD:-troque_esta_senha_forte}@postgres:5432/${POSTGRES_DB:-accad_platform}
+      STORAGE_DIR: /app/storage
+    ports:
+      - "127.0.0.1:${HOST_PORT_BACKEND:-8091}:3001"
+    volumes:
+      - accad_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./cad-viewer
+      dockerfile: Dockerfile
+    container_name: accad-frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOST_PORT_FRONTEND:-8092}:80"
+    depends_on:
+      - backend
+
+volumes:
+  accad_pgdata:
+  accad_storage:

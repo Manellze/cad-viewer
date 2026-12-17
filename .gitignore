@@ -1,0 +1,26 @@
+# Dependencies & builds
+node_modules/
+dist/
+
+# Environment & secrets (never commit real credentials)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs, dumps & temporary files
+*.log
+*.dump
+*.bak
+*.tmp
+npm-debug.log*
+
+# Local uploads & conversion caches (keep directory via .gitkeep)
+backend/storage/*
+!backend/storage/.gitkeep
+uploads/*
+!uploads/.gitkeep
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db

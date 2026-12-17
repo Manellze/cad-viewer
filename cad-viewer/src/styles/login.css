@@ -1,0 +1,769 @@
+/* ============================================================================
+   TELA DE LOGIN ISOLADA — AC GESTÃO TÉCNICA (Blueprint Azul Dark)
+   Todas as regras são estritamente escopadas a `.ac-login-screen` para garantir
+   zero vazamento para as telas internas ou para o visualizador em nova aba.
+   ============================================================================ */
+
+.ac-login-screen {
+  /* Preserva a paleta Blueprint Azul Dark vibrante exclusiva da Tela de Login */
+  --bg-blue-top: #072856;
+  --bg-blue-mid: #052047;
+  --bg-blue-bottom: #041938;
+  --grid-minor: rgba(255, 255, 255, 0.055);
+  --grid-major: rgba(255, 255, 255, 0.13);
+  --brand-blue: #1560c4;
+  --brand-blue-hover: #1d6ed9;
+  --accent-yellow-soft: rgba(250, 204, 21, 0.14);
+
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: 100vw;
+  min-height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: var(--font-sans);
+  color: #ffffff;
+  background: linear-gradient(
+    155deg,
+    var(--bg-blue-top) 0%,
+    var(--bg-blue-mid) 52%,
+    var(--bg-blue-bottom) 100%
+  );
+}
+
+.ac-login-screen[hidden] {
+  display: none !important;
+}
+
+.ac-login-screen *,
+.ac-login-screen *::before,
+.ac-login-screen *::after {
+  box-sizing: border-box;
+}
+
+/* ── Plano de Fundo Full-Bleed (100vw x 100vh) + Malha 24px / 120px ───────── */
+.ac-login-screen .ac-blueprint-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(to right, var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(to right, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+}
+
+.ac-login-screen .ac-blueprint-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@keyframes acYellowTraceFlow {
+  0% {
+    stroke-dashoffset: 620;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes acYellowTraceReverse {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 540;
+  }
+}
+
+@keyframes acPulseBeacon {
+  0%,
+  100% {
+    transform: scale(0.88);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.38);
+    opacity: 1;
+  }
+}
+
+.ac-login-screen .ac-yellow-beam-forward {
+  stroke-dasharray: 95 525;
+  animation: acYellowTraceFlow 5.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ac-login-screen .ac-yellow-beam-reverse {
+  stroke-dasharray: 85 455;
+  animation: acYellowTraceReverse 6.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ac-login-screen .ac-yellow-node-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: acPulseBeacon 2.8s ease-in-out infinite;
+}
+
+/* ── Área Central de Posicionamento do Carimbo Técnico ────────────────────── */
+.ac-login-screen .ac-login-viewport {
+  position: relative;
+  z-index: 10;
+  min-height: 100vh;
+  padding: 28px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Moldura externa tracejada + linhas de chamada laterais amarelas */
+.ac-login-screen .ac-login-frame-outer {
+  position: relative;
+  width: 100%;
+  max-width: 416px;
+  padding: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(6, 34, 76, 0.22);
+}
+
+.ac-login-screen .ac-login-frame-outer::before,
+.ac-login-screen .ac-login-frame-outer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 46px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.15), rgba(250, 204, 21, 0.85));
+  pointer-events: none;
+}
+
+.ac-login-screen .ac-login-frame-outer::before {
+  right: 100%;
+}
+
+.ac-login-screen .ac-login-frame-outer::after {
+  left: 100%;
+  background: linear-gradient(270deg, rgba(250, 204, 21, 0.15), rgba(250, 204, 21, 0.85));
+}
+
+/* Cruzetas CAD amarelas nos 4 vértices externos */
+.ac-login-screen .ac-cad-crosshair {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.ac-login-screen .ac-cad-crosshair::before,
+.ac-login-screen .ac-cad-crosshair::after {
+  content: '';
+  position: absolute;
+  background: var(--accent-yellow);
+}
+
+.ac-login-screen .ac-cad-crosshair::before {
+  top: 6.5px;
+  left: 0;
+  width: 14px;
+  height: 1px;
+}
+
+.ac-login-screen .ac-cad-crosshair::after {
+  left: 6.5px;
+  top: 0;
+  width: 1px;
+  height: 14px;
+}
+
+.ac-login-screen .ac-cad-crosshair--tl {
+  top: -7px;
+  left: -7px;
+}
+.ac-login-screen .ac-cad-crosshair--tr {
+  top: -7px;
+  right: -7px;
+}
+.ac-login-screen .ac-cad-crosshair--bl {
+  bottom: -7px;
+  left: -7px;
+}
+.ac-login-screen .ac-cad-crosshair--br {
+  bottom: -7px;
+  right: -7px;
+}
+
+/* Cartão Central Translúcido Ortogonal (border-radius: 0) */
+.ac-login-screen .ac-login-card {
+  width: 100%;
+  background: rgba(4, 20, 44, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  border-radius: 0;
+  box-shadow: 0 30px 70px rgba(1, 8, 20, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  position: relative;
+}
+
+/* Cantoneiras internas amarelas */
+.ac-login-screen .ac-card-tick {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.ac-login-screen .ac-card-tick--tl {
+  top: 4px;
+  left: 4px;
+  border-top: 1.5px solid var(--accent-yellow);
+  border-left: 1.5px solid var(--accent-yellow);
+}
+.ac-login-screen .ac-card-tick--tr {
+  top: 4px;
+  right: 4px;
+  border-top: 1.5px solid var(--accent-yellow);
+  border-right: 1.5px solid var(--accent-yellow);
+}
+.ac-login-screen .ac-card-tick--bl {
+  bottom: 4px;
+  left: 4px;
+  border-bottom: 1.5px solid var(--accent-yellow);
+  border-left: 1.5px solid var(--accent-yellow);
+}
+.ac-login-screen .ac-card-tick--br {
+  bottom: 4px;
+  right: 4px;
+  border-bottom: 1.5px solid var(--accent-yellow);
+  border-right: 1.5px solid var(--accent-yellow);
+}
+
+/* Faixa superior estilo Carimbo ABNT */
+.ac-login-screen .ac-titleblock-strip {
+  padding: 6px 18px;
+  background: rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  color: #ffffff;
+}
+
+.ac-login-screen .ac-titleblock-strip strong {
+  color: var(--accent-yellow);
+  font-weight: 700;
+}
+
+/* Cabeçalho AC Gestão Técnica */
+.ac-login-screen .ac-card-header {
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ac-login-screen .ac-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ac-login-screen .ac-brand-emblem {
+  width: 38px;
+  height: 38px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ac-login-screen .ac-card-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.ac-login-screen .ac-card-subtitle {
+  margin: 3px 0 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: rgba(219, 234, 254, 0.82);
+  line-height: 1.3;
+}
+
+.ac-login-screen .ac-env-pill {
+  padding: 3px 8px;
+  border-radius: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent-yellow);
+  color: #06224c;
+  border: 1px solid var(--accent-yellow);
+  flex-shrink: 0;
+}
+
+.ac-login-screen .ac-card-body {
+  padding: 16px 18px 18px;
+}
+
+/* Faixa de status / erro com borda esquerda amarela */
+.ac-login-screen .ac-status-strip {
+  margin-bottom: 14px;
+  padding: 8px 11px;
+  border-radius: 0;
+  background: rgba(4, 24, 54, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-left: 3px solid var(--accent-yellow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: rgba(219, 234, 254, 0.88);
+}
+
+.ac-login-screen .ac-status-strip[hidden] {
+  display: none !important;
+}
+
+.ac-login-screen .ac-status-strip--error {
+  border-left-color: #f87171;
+  background: rgba(127, 29, 29, 0.35);
+  color: #fecaca;
+}
+
+.ac-login-screen .ac-status-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ac-login-screen .ac-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-yellow);
+  flex-shrink: 0;
+}
+
+.ac-login-screen .ac-status-strip--error .ac-status-dot {
+  background: #f87171;
+}
+
+.ac-login-screen .ac-status-text {
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.ac-login-screen .ac-dismiss-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(147, 197, 253, 0.72);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+  flex-shrink: 0;
+}
+
+.ac-login-screen .ac-dismiss-btn:hover {
+  color: #ffffff;
+}
+
+/* Campos ortogonais com ícones e botão mostrar/ocultar senha */
+.ac-login-screen .ac-field-group {
+  margin-bottom: 13px;
+}
+
+.ac-login-screen .ac-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.ac-login-screen .ac-field-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+
+.ac-login-screen .ac-field-hint {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--accent-yellow);
+  opacity: 0.85;
+}
+
+.ac-login-screen .ac-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ac-login-screen .ac-input-icon {
+  position: absolute;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  color: rgba(255, 255, 255, 0.68);
+  pointer-events: none;
+  transition: color 140ms ease;
+}
+
+.ac-login-screen .ac-input-wrap:focus-within .ac-input-icon {
+  color: var(--accent-yellow);
+}
+
+.ac-login-screen .ac-text-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px 0 35px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(4, 22, 50, 0.55);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.ac-login-screen .ac-text-input--pass {
+  padding-right: 36px;
+}
+
+.ac-login-screen .ac-text-input::placeholder {
+  color: rgba(219, 234, 254, 0.5);
+}
+
+.ac-login-screen .ac-text-input:focus {
+  outline: none;
+  border-color: var(--accent-yellow);
+  background: rgba(4, 22, 50, 0.82);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.25);
+}
+
+.ac-login-screen .ac-pass-toggle-btn {
+  position: absolute;
+  right: 8px;
+  border: 0;
+  background: transparent;
+  color: rgba(147, 197, 253, 0.68);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ac-login-screen .ac-pass-toggle-btn:hover {
+  color: #ffffff;
+}
+
+/* Botão principal branco com hover amarelo */
+.ac-login-screen .ac-primary-btn {
+  width: 100%;
+  height: 40px;
+  margin-top: 4px;
+  border: 1.5px solid #ffffff;
+  border-radius: 0;
+  background: #ffffff;
+  color: #062552;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 80ms ease;
+}
+
+.ac-login-screen .ac-primary-btn:hover:not(:disabled) {
+  background: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+  color: #06224c;
+}
+
+.ac-login-screen .ac-primary-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ac-login-screen .ac-primary-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ac-login-screen .ac-primary-btn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
+  background: var(--accent-yellow);
+  border: 1px solid #06224c;
+}
+
+/* Divisor */
+.ac-login-screen .ac-divider-row {
+  margin: 13px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.ac-login-screen .ac-divider-line {
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Botão Google Auth */
+.ac-login-screen .ac-google-slot {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.ac-login-screen .ac-google-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ac-login-screen .ac-google-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #ffffff;
+}
+
+.ac-login-screen .ac-google-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.ac-login-screen .ac-sso-note {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(147, 197, 253, 0.68);
+}
+
+.ac-login-screen .ac-sso-note strong {
+  color: #ffffff;
+}
+
+/* Gaveta recolhível de Acesso Rápido DEV (fechada por padrão) */
+.ac-login-screen .ac-dev-drawer {
+  margin-top: 15px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.3);
+}
+
+.ac-login-screen .ac-dev-drawer-toggle {
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(4, 22, 50, 0.55);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.ac-login-screen .ac-dev-drawer-toggle:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.ac-login-screen .ac-dev-drawer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ac-login-screen .ac-brand-mini-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--accent-yellow);
+  display: inline-block;
+}
+
+.ac-login-screen .ac-dev-drawer-action {
+  color: var(--accent-yellow);
+  font-weight: 600;
+}
+
+.ac-login-screen .ac-dev-drawer-panel {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 0;
+  background: rgba(4, 20, 44, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ac-login-screen .ac-dev-drawer-panel[hidden] {
+  display: none !important;
+}
+
+.ac-login-screen .ac-dev-select-row {
+  display: flex;
+  gap: 6px;
+}
+
+.ac-login-screen .ac-dev-select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: rgba(6, 28, 64, 0.92);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.ac-login-screen .ac-dev-mini-btn {
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent-yellow);
+  color: #06224c;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ac-login-screen .ac-dev-mini-btn:hover:not(:disabled) {
+  background: var(--accent-yellow-hover);
+}
+
+.ac-login-screen .ac-roles-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.ac-login-screen .ac-role-chip {
+  padding: 6px 4px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.ac-login-screen .ac-role-chip:hover:not(:disabled) {
+  background: var(--accent-yellow);
+  color: #06224c;
+  border-color: var(--accent-yellow);
+  font-weight: 700;
+}
+
+.ac-login-screen .ac-role-chip--span2 {
+  grid-column: span 2;
+}
+
+/* Rodapé estilo Tabela de Carimbo ABNT */
+.ac-login-screen .ac-card-footer {
+  padding: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border-top: 1px solid rgba(255, 255, 255, 0.35);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.ac-login-screen .ac-card-footer span {
+  padding: 7px 14px;
+}
+
+.ac-login-screen .ac-card-footer span:first-child {
+  border-right: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.ac-login-screen .is-hidden {
+  display: none !important;
+}
+
+@media (max-width: 1100px) {
+  .ac-login-screen .ac-login-frame-outer::before,
+  .ac-login-screen .ac-login-frame-outer::after {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .ac-login-screen .ac-roles-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ac-login-screen .ac-role-chip--span2 {
+    grid-column: span 2;
+  }
+  .ac-login-screen .ac-card-header,
+  .ac-login-screen .ac-card-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
