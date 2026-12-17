@@ -10,6 +10,7 @@
 
 import { config } from '../config/env.js'
 import { closePool } from '../db/pool.js'
+import { renderBrandedEmailHtml } from '../services/emailTemplates.js'
 import { notificationService } from '../services/notificationService.js'
 
 async function main(): Promise<void> {
@@ -39,14 +40,33 @@ async function main(): Promise<void> {
   }
 
   console.log(`[smtp:test] Disparando e-mail de teste para ${targetEmail}...`)
+  const nowLabel = new Date().toLocaleString('pt-BR')
   const sendRes = await notificationService.sendEmail({
     to: targetEmail,
     subject: '[Teste SMTP] AC Gestão de Projetos — Diagnóstico de envio',
     text: [
       'Este é um e-mail de diagnóstico disparado via script smtp:test.',
-      `Data/Hora: ${new Date().toLocaleString('pt-BR')}`,
+      `Data/Hora: ${nowLabel}`,
       `URL da plataforma: ${config.appBaseUrl}`
     ].join('\n'),
+    html: renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • DIAGNÓSTICO SMTP',
+      badgeText: 'CONEXÃO OK',
+      badgeTone: 'green',
+      greeting: 'Olá,',
+      introHtml:
+        'Este é um e-mail de diagnóstico disparado pela plataforma <strong>AC Gestão de Projetos</strong> confirmando o novo layout institucional e o funcionamento do servidor SMTP.',
+      rows: [
+        { label: 'Destinatário', value: targetEmail },
+        { label: 'Data / Hora', value: nowLabel },
+        { label: 'Servidor SMTP', value: `${status.host}:${status.port}` },
+        { label: 'URL da Plataforma', value: config.appBaseUrl }
+      ],
+      primaryAction: {
+        label: 'Abrir AC Gestão de Projetos',
+        url: config.appBaseUrl
+      }
+    }),
     eventType: 'SMTP_TEST'
   })
 

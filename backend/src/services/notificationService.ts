@@ -2,6 +2,7 @@ import nodemailer, { type Transporter } from 'nodemailer'
 import { config } from '../config/env.js'
 import { query } from '../db/pool.js'
 import { recordAuditLog } from './auditService.js'
+import { escapeEmailHtml, renderBrandedEmailHtml } from './emailTemplates.js'
 
 export type EmailDeliveryStatus = 'sent' | 'failed' | 'skipped'
 
@@ -337,16 +338,36 @@ class EmailNotificationService implements NotificationService {
     }
 
     const subject = '[Teste SMTP] AC Gestão de Projetos — Validação de conexão'
+    const nowLabel = new Date().toLocaleString('pt-BR')
     const text = [
       'Este é um e-mail de teste disparado pela tela de Administração (Status SMTP).',
-      `Data/Hora: ${new Date().toLocaleString('pt-BR')}`,
+      `Data/Hora: ${nowLabel}`,
       `Servidor base: ${config.appBaseUrl}`
     ].join('\n')
+    const html = renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • DIAGNÓSTICO SMTP',
+      badgeText: 'CONEXÃO OK',
+      badgeTone: 'green',
+      greeting: 'Olá,',
+      introHtml:
+        'Este é um e-mail de validação disparado pela plataforma <strong>AC Gestão de Projetos</strong> confirmando que o servidor SMTP está autenticado e pronto para envio real.',
+      rows: [
+        { label: 'Destinatário', value: recipientEmail },
+        { label: 'Data / Hora', value: nowLabel },
+        { label: 'Servidor SMTP', value: `${config.smtp.host}:${config.smtp.port}` },
+        { label: 'URL da Plataforma', value: config.appBaseUrl }
+      ],
+      primaryAction: {
+        label: 'Abrir AC Gestão de Projetos',
+        url: config.appBaseUrl
+      }
+    })
 
     const res = await this.sendEmail({
       to: recipientEmail,
       subject,
       text,
+      html,
       eventType: 'SMTP_TEST'
     })
 
@@ -386,32 +407,27 @@ class EmailNotificationService implements NotificationService {
       loginUrl
     ].join('\n')
 
-    const esc = (s: string): string =>
-      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-    const html = `
-      <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;background:#09172c;color:#f8fafc;border:1px solid #1d63c8;border-radius:8px;overflow:hidden;">
-        <div style="padding:18px 22px;background:#071324;border-bottom:2px solid #facc15;">
-          <div style="font-size:11px;letter-spacing:0.08em;color:#facc15;font-weight:700;">AC ENGENHARIA • CONVITE DE ACESSO</div>
-          <h2 style="margin:6px 0 0;font-size:18px;color:#ffffff;">AC Gestão de Projetos</h2>
-        </div>
-        <div style="padding:22px;font-size:14px;line-height:1.55;color:#cbd5e1;">
-          <p style="margin-top:0;">Olá <strong style="color:#ffffff;">${esc(payload.recipientName)}</strong>,</p>
-          <p><strong>${esc(payload.invitedByName)}</strong> liberou seu acesso na plataforma <strong>AC Gestão de Projetos</strong>.</p>
-          <div style="background:#06101e;border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:12px 14px;margin:16px 0;font-size:13px;">
-            <div><strong>E-mail autorizado:</strong> ${esc(payload.recipientEmail)}</div>
-            <div><strong>Perfil atribuído:</strong> ${esc(roleLabel)}</div>
-            <div><strong>Obras iniciais:</strong> ${esc(obrasSummary)}</div>
-          </div>
-          <p style="margin:20px 0;">
-            <a href="${esc(loginUrl)}" style="display:inline-block;padding:11px 18px;background:#1d63c8;color:#ffffff;text-decoration:none;font-weight:600;border-radius:5px;border-bottom:2px solid #facc15;">
-              Entrar com Google Auth
-            </a>
-          </p>
-          <p style="font-size:12px;color:#94a3b8;margin-bottom:0;">Link direto: ${esc(loginUrl)}</p>
-        </div>
-      </div>
-    `
+    const html = renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • CONVITE DE ACESSO',
+      badgeText: 'GOOGLE AUTH',
+      badgeTone: 'yellow',
+      greeting: `Olá <strong>${escapeEmailHtml(payload.recipientName)}</strong>,`,
+      introHtml: `<strong>${escapeEmailHtml(payload.invitedByName)}</strong> liberou seu acesso na plataforma <strong>AC Gestão de Projetos</strong> para acompanhar obras, revisões técnicas, apontamentos e entregas.`,
+      rows: [
+        { label: 'E-mail autorizado', value: payload.recipientEmail },
+        { label: 'Perfil atribuído', value: roleLabel },
+        { label: 'Obras iniciais', value: obrasSummary }
+      ],
+      callout: {
+        label: 'Como realizar o primeiro acesso',
+        body: `Clique no botão abaixo e entre com sua conta Google (${payload.recipientEmail}). Seu acesso será ativado automaticamente no 1º login.`,
+        tone: 'blue'
+      },
+      primaryAction: {
+        label: 'Entrar com Google Auth',
+        url: loginUrl
+      }
+    })
 
     return this.sendEmail({
       to: payload.recipientEmail,
@@ -437,11 +453,29 @@ class EmailNotificationService implements NotificationService {
         `Pasta / Disciplina: ${payload.folderName}`,
         `Abrir no visualizador: ${viewerUrl}`
       ].join('\n')
+      const html = renderBrandedEmailHtml({
+        kicker: 'AC ENGENHARIA • FLUXO DE AUTORIZAÇÃO',
+        badgeText: 'EM VALIDAÇÃO',
+        badgeTone: 'yellow',
+        greeting: `Olá <strong>${escapeEmailHtml(recipient.name)}</strong>,`,
+        introHtml: `<strong>${escapeEmailHtml(payload.submitterName)}</strong> enviou uma nova revisão de projeto para sua análise técnica na fila de autorização.`,
+        rows: [
+          { label: 'Obra', value: `${payload.obraCode} — ${payload.obraName}` },
+          { label: 'Pasta / Disciplina', value: payload.folderName },
+          { label: 'Prancha / Documento', value: `${payload.documentCode} — ${payload.documentTitle}` },
+          { label: 'Revisão', value: payload.revLabel }
+        ],
+        primaryAction: {
+          label: 'Abrir no Visualizador',
+          url: viewerUrl
+        }
+      })
 
       const res = await this.sendEmail({
         to: recipient.email,
         subject,
         text,
+        html,
         eventType: 'REVISION_SUBMITTED',
         obraId: payload.obraId,
         documentId: payload.documentId,
@@ -486,10 +520,42 @@ class EmailNotificationService implements NotificationService {
         .filter((line): line is string => line !== null)
         .join('\n')
 
+      const html = renderBrandedEmailHtml({
+        kicker: 'AC ENGENHARIA • EMISSÃO OFICIAL & VIGÊNCIA',
+        badgeText: 'VIGENTE',
+        badgeTone: 'green',
+        greeting: `Olá <strong>${escapeEmailHtml(recipient.name)}</strong>,`,
+        introHtml: `A revisão <strong>${escapeEmailHtml(payload.newRevLabel)}</strong> da prancha <strong>${escapeEmailHtml(payload.documentCode)}</strong> foi <strong>APROVADA</strong> e promovida a documento vigente para obra.`,
+        rows: [
+          { label: 'Obra', value: `${payload.obraCode} — ${payload.obraName}` },
+          ...(payload.folderName ? [{ label: 'Pasta / Disciplina', value: payload.folderName }] : []),
+          { label: 'Prancha / Documento', value: `${payload.documentCode} — ${payload.documentTitle}` },
+          { label: 'Revisão Vigente', value: payload.newRevLabel }
+        ],
+        ...(hasObsolete
+          ? {
+              callout: {
+                label: 'Alerta de Obsolescência',
+                body: `A revisão anterior (${payload.obsoleteRevLabel}) tornou-se OBSOLETA. Recolha imediatamente quaisquer cópias físicas antigas no canteiro de obras.`,
+                tone: 'red' as const
+              }
+            }
+          : {}),
+        primaryAction: {
+          label: 'Abrir Prancha Vigente',
+          url: viewerUrl
+        },
+        secondaryAction: {
+          label: 'Consultar QR / Vigência',
+          url: payload.qrVerifyUrl
+        }
+      })
+
       const res = await this.sendEmail({
         to: recipient.email,
         subject,
         text,
+        html,
         eventType: hasObsolete ? 'REVISION_APPROVED_OBSOLETE' : 'REVISION_APPROVED',
         obraId: payload.obraId,
         documentId: payload.documentId,
@@ -520,10 +586,34 @@ class EmailNotificationService implements NotificationService {
       .filter((line): line is string => line !== null)
       .join('\n')
 
+    const html = renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • REVISÃO DEVOLVIDA',
+      badgeText: 'REPROVADA',
+      badgeTone: 'red',
+      greeting: `Olá <strong>${escapeEmailHtml(payload.authorName)}</strong>,`,
+      introHtml: `A revisão <strong>${escapeEmailHtml(payload.revLabel)}</strong> do documento <strong>${escapeEmailHtml(payload.documentCode)}</strong> foi devolvida por <strong>${escapeEmailHtml(payload.reviewerName)}</strong> para correção.`,
+      rows: [
+        { label: 'Obra', value: `${payload.obraCode} — ${payload.obraName}` },
+        ...(payload.folderName ? [{ label: 'Pasta / Disciplina', value: payload.folderName }] : []),
+        { label: 'Prancha / Documento', value: `${payload.documentCode} — ${payload.documentTitle}` },
+        { label: 'Revisão', value: payload.revLabel }
+      ],
+      callout: {
+        label: 'Justificativa da Reprovação',
+        body: payload.reason,
+        tone: 'red'
+      },
+      primaryAction: {
+        label: 'Abrir Revisão no Visualizador',
+        url: viewerUrl
+      }
+    })
+
     const res = await this.sendEmail({
       to: payload.authorEmail,
       subject,
       text,
+      html,
       eventType: 'REVISION_REJECTED',
       obraId: payload.obraId,
       documentId: payload.documentId,
@@ -548,10 +638,36 @@ class EmailNotificationService implements NotificationService {
       .filter((line): line is string => line !== null)
       .join('\n')
 
+    const html = renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • APONTAMENTO & @MENÇÃO',
+      badgeText: 'NOVA MENÇÃO',
+      badgeTone: 'yellow',
+      greeting: `Olá <strong>${escapeEmailHtml(payload.recipientName)}</strong>,`,
+      introHtml: `<strong>${escapeEmailHtml(payload.authorName)}</strong> marcou você em um apontamento técnico diretamente sobre o projeto.`,
+      rows: [
+        ...(payload.obraCode
+          ? [{ label: 'Obra', value: `${payload.obraCode}${payload.obraName ? ` — ${payload.obraName}` : ''}` }]
+          : []),
+        ...(payload.folderName ? [{ label: 'Pasta / Disciplina', value: payload.folderName }] : []),
+        { label: 'Prancha / Revisão', value: `${payload.documentCode} (${payload.revLabel})` },
+        { label: 'Autor', value: payload.authorName }
+      ],
+      callout: {
+        label: 'Descrição do Apontamento',
+        body: payload.annotationBody,
+        tone: 'yellow'
+      },
+      primaryAction: {
+        label: 'Abrir Diretamente no Ponto',
+        url: viewerUrl
+      }
+    })
+
     const res = await this.sendEmail({
       to: payload.recipientEmail,
       subject,
       text,
+      html,
       eventType: 'ANNOTATION_MENTION',
       obraId: payload.obraId,
       documentId: payload.documentId,
@@ -582,10 +698,41 @@ class EmailNotificationService implements NotificationService {
       .filter((line): line is string => line !== null)
       .join('\n')
 
+    const html = renderBrandedEmailHtml({
+      kicker: 'AC ENGENHARIA • KANBAN OBRA ↔ ESCRITÓRIO',
+      badgeText: 'MENÇÃO KANBAN',
+      badgeTone: 'blue',
+      greeting: `Olá <strong>${escapeEmailHtml(payload.recipientName)}</strong>,`,
+      introHtml: `<strong>${escapeEmailHtml(payload.authorName)}</strong> mencionou você em um comentário da tarefa <strong>${escapeEmailHtml(payload.taskTitle)}</strong>.`,
+      rows: [
+        { label: 'Obra', value: `${payload.obraCode} — ${payload.obraName}` },
+        ...(payload.disciplineName ? [{ label: 'Disciplina', value: payload.disciplineName }] : []),
+        ...(payload.documentCode
+          ? [
+              {
+                label: 'Prancha / Revisão',
+                value: `${payload.documentCode}${payload.revLabel ? ` (${payload.revLabel})` : ''}`
+              }
+            ]
+          : []),
+        { label: 'Tarefa', value: payload.taskTitle }
+      ],
+      callout: {
+        label: 'Comentário',
+        body: payload.commentBody,
+        tone: 'blue'
+      },
+      primaryAction: {
+        label: payload.documentId && payload.revisionId ? 'Abrir Prancha Vinculada' : 'Abrir AC Gestão de Projetos',
+        url: directUrl
+      }
+    })
+
     const res = await this.sendEmail({
       to: payload.recipientEmail,
       subject,
       text,
+      html,
       eventType: 'KANBAN_COMMENT_MENTION',
       obraId: payload.obraId,
       documentId: payload.documentId ?? null,
