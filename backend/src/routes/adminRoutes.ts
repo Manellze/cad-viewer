@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs'
+import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { query, withTransaction } from '../db/pool.js'
 import {
@@ -12,11 +13,13 @@ import { isUserRole, isUuid, type UserRole } from '../types/domain.js'
 import { badRequest, conflict, notFound } from '../utils/httpError.js'
 
 interface AdminCreateUserBody {
+  authMode?: 'google_invite' | 'password'
   name?: string
   email?: string
   password?: string
   role?: UserRole
   isActive?: boolean
+  initialObraIds?: string[]
 }
 
 interface AdminUpdateUserBody {
@@ -99,10 +102,12 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         email: string
         role: UserRole
         is_active: boolean
+        invite_status: 'CONVITE_PENDENTE' | 'ATIVO' | 'INATIVO'
+        avatar_url: string | null
         created_at: string
         memberships_count: string
       }>(
-        `SELECT u.id, u.name, u.email, u.role, u.is_active, u.created_at,
+        `SELECT u.id, u.name, u.email, u.role, u.is_active, u.invite_status, u.avatar_url, u.created_at,
                 COUNT(m.id)::text AS memberships_count
          FROM users u
          LEFT JOIN obra_memberships m ON m.user_id = u.id
@@ -117,6 +122,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           email: u.email,
           role: u.role,
           is_active: u.is_active,
+          invite_status: u.invite_status,
+          avatar_url: u.avatar_url,
           created_at: u.created_at,
           membershipsCount: Number(u.memberships_count)
         }))
@@ -124,55 +131,102 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     }
   )
 
-  // POST /api/admin/users — cria novo usuário com hash seguro
+  // POST /api/admin/users — convida usuário via Google Auth ou cria usuário com senha inicial
   app.post<{ Body: AdminCreateUserBody }>(
     '/api/admin/users',
     { preHandler: [requireAuth, requireRole('admin')] },
     async (request, reply) => {
       const actor = requireAuthUser(request)
-      const name = request.body?.name?.trim() ?? ''
+      const authMode = request.body?.authMode === 'google_invite' ? 'google_invite' : 'password'
+      const rawName = request.body?.name?.trim() ?? ''
       const email = request.body?.email?.trim().toLowerCase() ?? ''
       const password = request.body?.password ?? ''
       const role = request.body?.role
       const isActive = request.body?.isActive ?? true
+      const rawObraIds = Array.isArray(request.body?.initialObraIds)
+        ? request.body.initialObraIds.filter((id): id is string => typeof id === 'string' && isUuid(id))
+        : []
 
-      if (!name || !email || !email.includes('@')) {
-        throw badRequest('Informe nome e um e-mail válido.')
-      }
-      if (password.length < 6) {
-        throw badRequest('A senha deve ter ao menos 6 caracteres.')
+      if (!email || !email.includes('@')) {
+        throw badRequest('Informe um e-mail válido.')
       }
       if (!isUserRole(role)) {
         throw badRequest('Papel (role) inválido.')
       }
 
-      const passwordHash = await bcrypt.hash(password, 10)
+      const name = authMode === 'google_invite' ? rawName || email.split('@')[0] || 'Usuário Convidado' : rawName
+      if (authMode === 'password') {
+        if (!name) {
+          throw badRequest('Informe o nome completo do usuário.')
+        }
+        if (password.length < 6) {
+          throw badRequest('A senha deve ter ao menos 6 caracteres.')
+        }
+      }
+
+      const inviteStatus =
+        authMode === 'google_invite'
+          ? 'CONVITE_PENDENTE'
+          : isActive
+            ? 'ATIVO'
+            : 'INATIVO'
+      const effectiveActive = authMode === 'google_invite' ? true : isActive
+      const passwordHash = await bcrypt.hash(
+        authMode === 'google_invite' ? crypto.randomBytes(32).toString('hex') : password,
+        10
+      )
+
       try {
-        const res = await query<{
-          id: string
-          name: string
-          email: string
-          role: UserRole
-          is_active: boolean
-          created_at: string
-        }>(
-          `INSERT INTO users (name, email, password_hash, role, is_active)
-           VALUES ($1, $2, $3, $4, $5)
-           RETURNING id, name, email, role, is_active, created_at`,
-          [name, email, passwordHash, role, isActive]
-        )
-        const created = res.rows[0]
+        const created = await withTransaction(async (client) => {
+          const res = await client.query<{
+            id: string
+            name: string
+            email: string
+            role: UserRole
+            is_active: boolean
+            invite_status: 'CONVITE_PENDENTE' | 'ATIVO' | 'INATIVO'
+            avatar_url: string | null
+            created_at: string
+          }>(
+            `INSERT INTO users (name, email, password_hash, role, is_active, invite_status)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id, name, email, role, is_active, invite_status, avatar_url, created_at`,
+            [name, email, passwordHash, role, effectiveActive, inviteStatus]
+          )
+          const userRow = res.rows[0]
+
+          if (rawObraIds.length > 0 && role !== 'admin') {
+            for (const obraId of rawObraIds) {
+              await client.query(
+                `INSERT INTO obra_memberships (obra_id, user_id, role_override, allowed_folders)
+                 VALUES ($1, $2, NULL, NULL)
+                 ON CONFLICT (obra_id, user_id) DO NOTHING`,
+                [obraId, userRow.id]
+              )
+            }
+          }
+
+          return userRow
+        })
+
         await recordAuditLog({
           actorId: actor.id,
-          action: 'USER_CREATED',
+          action: authMode === 'google_invite' ? 'USER_INVITED_GOOGLE' : 'USER_CREATED',
           metadata: {
             targetUserId: created.id,
             email: created.email,
             role: created.role,
-            isActive: created.is_active
+            authMode,
+            inviteStatus: created.invite_status,
+            initialObraIds: rawObraIds
           }
         })
-        return reply.code(201).send({ user: created })
+        return reply.code(201).send({
+          user: {
+            ...created,
+            membershipsCount: role === 'admin' ? 0 : rawObraIds.length
+          }
+        })
       } catch (err) {
         if ((err as { code?: string }).code === '23505') {
           throw conflict(`Já existe um usuário cadastrado com o e-mail "${email}".`)
@@ -199,7 +253,8 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         email: string
         role: UserRole
         is_active: boolean
-      }>('SELECT id, name, email, role, is_active FROM users WHERE id = $1', [userId])
+        invite_status: 'CONVITE_PENDENTE' | 'ATIVO' | 'INATIVO'
+      }>('SELECT id, name, email, role, is_active, invite_status FROM users WHERE id = $1', [userId])
       const existing = existingRes.rows[0]
       if (!existing) {
         throw notFound('Usuário não encontrado.')
@@ -210,6 +265,11 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       const isActive =
         request.body?.isActive !== undefined ? Boolean(request.body.isActive) : existing.is_active
       const newPassword = request.body?.password
+      const nextInviteStatus = !isActive
+        ? 'INATIVO'
+        : existing.invite_status === 'INATIVO'
+          ? 'ATIVO'
+          : existing.invite_status
 
       if (!name) {
         throw badRequest('O nome do usuário não pode ser vazio.')
@@ -229,18 +289,18 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         const hash = await bcrypt.hash(newPassword, 10)
         res = await query(
           `UPDATE users
-           SET name = $1, role = $2, is_active = $3, password_hash = $4
-           WHERE id = $5
-           RETURNING id, name, email, role, is_active, created_at`,
-          [name, role, isActive, hash, userId]
+           SET name = $1, role = $2, is_active = $3, invite_status = $4, password_hash = $5
+           WHERE id = $6
+           RETURNING id, name, email, role, is_active, invite_status, avatar_url, created_at`,
+          [name, role, isActive, nextInviteStatus, hash, userId]
         )
       } else {
         res = await query(
           `UPDATE users
-           SET name = $1, role = $2, is_active = $3
-           WHERE id = $4
-           RETURNING id, name, email, role, is_active, created_at`,
-          [name, role, isActive, userId]
+           SET name = $1, role = $2, is_active = $3, invite_status = $4
+           WHERE id = $5
+           RETURNING id, name, email, role, is_active, invite_status, avatar_url, created_at`,
+          [name, role, isActive, nextInviteStatus, userId]
         )
       }
 

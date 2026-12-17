@@ -12273,3 +12273,95 @@
   color: #f8fafc;
   font-weight: 600;
 }
+
+/* ── Administração → Usuários: Convite via Google Auth (Blueprint Azul Dark) ── */
+.admin-users-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-user-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: rgba(5, 13, 27, 0.72);
+  border: 1px solid var(--border-subtle);
+}
+
+.admin-mode-tab {
+  position: relative;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+
+.admin-mode-tab:hover {
+  color: #ffffff;
+}
+
+.admin-mode-tab.is-active {
+  background: rgba(29, 99, 200, 0.3);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent-yellow);
+}
+
+.admin-invite-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 960px) {
+  .admin-invite-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-invite-obras-box {
+  padding: 0 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-invite-obras-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.admin-invite-obras-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-invite-hint {
+  margin: 0 18px 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(250, 204, 21, 0.08);
+  border: 1px solid rgba(250, 204, 21, 0.25);
+  border-left: 3px solid var(--accent-yellow);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.admin-invite-hint code {
+  font-family: var(--font-mono);
+  color: #dbeafe;
+}

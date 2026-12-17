@@ -160,6 +160,7 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
   // Estado Aba Usuários
   let userSearch = ''
   let showNewUserForm = false
+  let newUserMode: 'google_invite' | 'password' = 'google_invite'
   let editingUserId: string | null = null
   let deletingUser: AdminUserSummary | null = null
 
@@ -502,40 +503,119 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
       return `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(needle)
     })
 
+    const isInviteMode = newUserMode === 'google_invite'
+    const initialObrasChecksHtml =
+      isInviteMode && obras.length > 0
+        ? `
+        <div class="admin-invite-obras-box">
+          <span class="admin-invite-obras-label">Obras iniciais liberadas (opcional — usuários Admin têm acesso global):</span>
+          <div class="admin-invite-obras-grid">
+            ${obras
+              .map(
+                (o) => `
+              <label class="compare-toggle admin-folder-check">
+                <input type="checkbox" data-invite-obra-id="${escapeHtml(o.id)}" />
+                <span><strong>${escapeHtml(o.code)}</strong> — ${escapeHtml(o.name)}</span>
+              </label>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+        : ''
+
     const newUserFormHtml = showNewUserForm
       ? `
       <form class="folders-section-card admin-inline-card" data-role="adm-new-user-form" novalidate>
         <div class="folders-toolbar">
-          <span class="folders-count-label">NOVO USUÁRIO CORPORATIVO</span>
+          <div class="admin-user-mode-tabs" role="tablist" aria-label="Modo de cadastro de usuário">
+            <button
+              type="button"
+              class="admin-mode-tab${isInviteMode ? ' is-active' : ''}"
+              data-action="adm-user-mode"
+              data-mode="google_invite"
+              role="tab"
+              aria-selected="${String(isInviteMode)}"
+            >
+              Convidar via Google Auth (Recomendado)
+            </button>
+            <button
+              type="button"
+              class="admin-mode-tab${!isInviteMode ? ' is-active' : ''}"
+              data-action="adm-user-mode"
+              data-mode="password"
+              role="tab"
+              aria-selected="${String(!isInviteMode)}"
+            >
+              Criar Usuário com Senha (Avulso)
+            </button>
+          </div>
           <button type="button" class="btn-ghost-tech admin-toolbar-btn" data-action="adm-cancel-new-user">Fechar</button>
         </div>
-        <div class="param-form-grid">
-          <div class="param-field">
-            <label>Nome *</label>
-            <input type="text" class="param-input param-input--sans" data-field="name" placeholder="Nome completo" required />
+
+        ${
+          isInviteMode
+            ? `
+          <div class="param-form-grid admin-invite-grid">
+            <div class="param-field">
+              <label>E-mail (Google corporativo ou externo) *</label>
+              <input type="email" class="param-input" data-field="email" placeholder="projetista@gmail.com ou nome@acengenhariase.com.br" required />
+            </div>
+            <div class="param-field">
+              <label>Nome (opcional — preenchido no 1º login Google)</label>
+              <input type="text" class="param-input param-input--sans" data-field="name" placeholder="Ex.: João Projetista (opcional)" />
+            </div>
+            <div class="param-field">
+              <label>Perfil Global *</label>
+              <select class="pm-filter-select admin-form-select" data-field="role">
+                ${ALL_ROLES.map((r) => `<option value="${r}"${r === 'projetista' ? ' selected' : ''}>${r.toUpperCase()}</option>`).join('')}
+              </select>
+            </div>
           </div>
-          <div class="param-field">
-            <label>E-mail *</label>
-            <input type="email" class="param-input" data-field="email" placeholder="usuario@empresa.com" required />
+          ${initialObrasChecksHtml}
+          <div class="admin-invite-hint">
+            <span class="btn-dot" aria-hidden="true"></span>
+            <span>Para contas externas (ex.: <code>@gmail.com</code> ou escritórios parceiros), certifique-se de que o Google OAuth está configurado como <strong>'Externo'</strong> no Google Cloud Console.</span>
           </div>
-          <div class="param-field">
-            <label>Senha inicial (mín. 6) *</label>
-            <input type="password" class="param-input" data-field="password" placeholder="••••••" required />
+          <div class="param-form-footer">
+            <span class="folders-summary-right">STATUS INICIAL: ● CONVITE PENDENTE ATÉ O 1º LOGIN GOOGLE</span>
+            <button type="submit" class="btn-primary-tech" data-role="adm-save-user">
+              <span class="btn-dot"></span>
+              <span>Convidar via Google Auth</span>
+            </button>
           </div>
-          <div class="param-field">
-            <label>Perfil Global *</label>
-            <select class="pm-filter-select admin-form-select" data-field="role">
-              ${ALL_ROLES.map((r) => `<option value="${r}">${r.toUpperCase()}</option>`).join('')}
-            </select>
+        `
+            : `
+          <div class="param-form-grid">
+            <div class="param-field">
+              <label>Nome *</label>
+              <input type="text" class="param-input param-input--sans" data-field="name" placeholder="Nome completo" required />
+            </div>
+            <div class="param-field">
+              <label>E-mail *</label>
+              <input type="email" class="param-input" data-field="email" placeholder="usuario@empresa.com" required />
+            </div>
+            <div class="param-field">
+              <label>Senha inicial (mín. 6) *</label>
+              <input type="password" class="param-input" data-field="password" placeholder="••••••" required />
+            </div>
+            <div class="param-field">
+              <label>Perfil Global *</label>
+              <select class="pm-filter-select admin-form-select" data-field="role">
+                ${ALL_ROLES.map((r) => `<option value="${r}">${r.toUpperCase()}</option>`).join('')}
+              </select>
+            </div>
           </div>
-        </div>
-        <div class="param-form-footer">
-          <span class="folders-summary-right">PERMISSÕES GRANULARES CONFIGURÁVEIS POR OBRA</span>
-          <button type="submit" class="btn-primary-tech" data-role="adm-save-user">
-            <span class="btn-dot"></span>
-            <span>Criar Usuário</span>
-          </button>
-        </div>
+          <div class="param-form-footer">
+            <span class="folders-summary-right">PERMISSÕES GRANULARES CONFIGURÁVEIS POR OBRA</span>
+            <button type="submit" class="btn-primary-tech" data-role="adm-save-user">
+              <span class="btn-dot"></span>
+              <span>Criar Usuário</span>
+            </button>
+          </div>
+        `
+        }
       </form>
     `
       : ''
@@ -566,14 +646,25 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
           : ''
 
         const isSelf = u.id === getPermissionUser()?.id
+        const isPendingInvite = u.is_active && u.invite_status === 'CONVITE_PENDENTE'
+        const statusBadgeClass = !u.is_active || u.invite_status === 'INATIVO'
+          ? 'status-badge--danger'
+          : isPendingInvite
+            ? 'status-badge--paused'
+            : 'status-badge--active'
+        const statusBadgeLabel = !u.is_active || u.invite_status === 'INATIVO'
+          ? '● INATIVO'
+          : isPendingInvite
+            ? '● CONVITE PENDENTE'
+            : '● ATIVO'
         return `
           <tr>
             <td class="admin-cell-primary">${escapeHtml(u.name)}</td>
             <td class="corp-tech-cell-mono corp-tech-cell-secondary">${escapeHtml(u.email)}</td>
             <td>${getRoleBadge(u.role)}</td>
             <td>
-              <span class="status-badge ${u.is_active ? 'status-badge--active' : 'status-badge--danger'}">
-                ${u.is_active ? '● ATIVO' : '● INATIVO'}
+              <span class="status-badge ${statusBadgeClass}">
+                ${statusBadgeLabel}
               </span>
             </td>
             <td class="corp-tech-cell-mono corp-tech-cell-secondary">${u.role === 'admin' ? 'Todas (Admin)' : `${u.membershipsCount} obra(s)`}</td>
@@ -637,10 +728,15 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
               <input type="search" class="pm-search-input admin-search-wide" data-role="adm-user-search" placeholder="Buscar usuário por nome, e-mail ou papel..." value="${escapeHtml(userSearch)}" />
             </div>
           </div>
-          <button type="button" class="btn-primary-tech" data-action="adm-open-new-user">
-            <span class="btn-dot"></span>
-            <span>+ Novo Usuário</span>
-          </button>
+          <div class="admin-users-toolbar-actions">
+            <button type="button" class="btn-primary-tech" data-action="adm-open-invite-user">
+              <span class="btn-dot"></span>
+              <span>Convidar via Google Auth</span>
+            </button>
+            <button type="button" class="btn-ghost-tech" data-action="adm-open-new-user">
+              <span>+ Novo Usuário (Senha)</span>
+            </button>
+          </div>
         </div>
 
         <div class="table-responsive-wrap">
@@ -1378,8 +1474,25 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
           })
           .catch(() => {})
       }
+    } else if (action === 'adm-open-invite-user') {
+      if (showNewUserForm && newUserMode === 'google_invite') {
+        showNewUserForm = false
+      } else {
+        newUserMode = 'google_invite'
+        showNewUserForm = true
+      }
+      renderUsersTab()
     } else if (action === 'adm-open-new-user') {
-      showNewUserForm = !showNewUserForm
+      if (showNewUserForm && newUserMode === 'password') {
+        showNewUserForm = false
+      } else {
+        newUserMode = 'password'
+        showNewUserForm = true
+      }
+      renderUsersTab()
+    } else if (action === 'adm-user-mode') {
+      const nextMode = btn.dataset.mode === 'password' ? 'password' : 'google_invite'
+      newUserMode = nextMode
       renderUsersTab()
     } else if (action === 'adm-cancel-new-user') {
       showNewUserForm = false
@@ -1658,11 +1771,47 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
 
     if (form.dataset.role === 'adm-new-user-form') {
       e.preventDefault()
-      const name = form.querySelector<HTMLInputElement>('[data-field="name"]')!.value.trim()
-      const email = form.querySelector<HTMLInputElement>('[data-field="email"]')!.value.trim()
-      const password = form.querySelector<HTMLInputElement>('[data-field="password"]')!.value
+      const name = form.querySelector<HTMLInputElement>('[data-field="name"]')?.value.trim() ?? ''
+      const email = form.querySelector<HTMLInputElement>('[data-field="email"]')?.value.trim() ?? ''
+      const password = form.querySelector<HTMLInputElement>('[data-field="password"]')?.value ?? ''
       const role = form.querySelector<HTMLSelectElement>('[data-field="role"]')!.value as PlatformUserRole
       const btn = form.querySelector<HTMLButtonElement>('[data-role="adm-save-user"]')!
+
+      if (newUserMode === 'google_invite') {
+        if (!email || !email.includes('@')) {
+          setError('Informe um e-mail válido para convidar via Google Auth.')
+          return
+        }
+        const initialObraIds = Array.from(
+          form.querySelectorAll<HTMLInputElement>('[data-invite-obra-id]:checked')
+        )
+          .map((input) => input.dataset.inviteObraId ?? '')
+          .filter(Boolean)
+
+        void (async () => {
+          btn.disabled = true
+          try {
+            const created = await createAdminUserApi({
+              authMode: 'google_invite',
+              email,
+              ...(name ? { name } : {}),
+              role,
+              initialObraIds
+            })
+            showNewUserForm = false
+            setSuccess(
+              `Convite Google Auth criado para ${created.email} (${created.role.toUpperCase()}). O acesso será ativado automaticamente no 1º login com o Google.`
+            )
+            await refreshData()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Falha ao convidar usuário.')
+          } finally {
+            btn.disabled = false
+          }
+        })()
+        return
+      }
+
       if (!name || !email || password.length < 6) {
         setError('Preencha nome, e-mail válido e senha (mín. 6 caracteres).')
         return
@@ -1670,7 +1819,13 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
       void (async () => {
         btn.disabled = true
         try {
-          const created = await createAdminUserApi({ name, email, password, role })
+          const created = await createAdminUserApi({
+            authMode: 'password',
+            name,
+            email,
+            password,
+            role
+          })
           showNewUserForm = false
           setSuccess(`Usuário ${created.name} (${created.role}) cadastrado com sucesso.`)
           await refreshData()

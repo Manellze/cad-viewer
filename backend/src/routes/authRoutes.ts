@@ -82,7 +82,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw badRequest('Token Google OAuth ("idToken") é obrigatório.')
     }
 
-    let googleData: { sub?: string; email?: string; email_verified?: string; name?: string; aud?: string }
+    let googleData: {
+      sub?: string
+      email?: string
+      email_verified?: string
+      name?: string
+      picture?: string
+      aud?: string
+    }
     try {
       const resp = await fetch(
         `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
@@ -102,6 +109,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const email = googleData.email?.trim().toLowerCase() ?? ''
     const sub = googleData.sub?.trim() ?? ''
     const displayName = googleData.name?.trim() || email.split('@')[0] || 'Usuário Google'
+    const avatarUrl = googleData.picture?.trim() || null
     if (!email || !sub) {
       throw unauthorized('Conta Google sem e-mail válido.')
     }
@@ -112,50 +120,57 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       email: string
       role: UserRole
       is_active: boolean
+      invite_status: 'CONVITE_PENDENTE' | 'ATIVO' | 'INATIVO'
     }>(
-      `SELECT id, name, email, role, is_active
+      `SELECT id, name, email, role, is_active, invite_status
        FROM users
        WHERE google_sub = $1 OR LOWER(email) = $2
        LIMIT 1`,
       [sub, email]
     )
 
-    let user = existingRes.rows[0]
-    if (!user) {
-      // Auto-provisiona conta Google como leitor aguardando liberação de obras pelo admin
-      const placeholderHash = await bcrypt.hash(crypto.randomUUID(), 8)
-      const ins = await query<{
-        id: string
-        name: string
-        email: string
-        role: UserRole
-        is_active: boolean
-      }>(
-        `INSERT INTO users (name, email, password_hash, role, is_active, google_sub)
-         VALUES ($1, $2, $3, 'leitor', TRUE, $4)
-         RETURNING id, name, email, role, is_active`,
-        [displayName, email, placeholderHash, sub]
-      )
-      user = ins.rows[0]
-      await recordAuditLog({
-        actorId: user.id,
-        action: 'USER_REGISTERED_GOOGLE',
-        metadata: { email: user.email, role: user.role }
-      })
-    } else {
-      if (!user.is_active) {
-        throw unauthorized('Sua conta está inativa. Solicite ativação ao administrador.')
-      }
-      await query(
-        'UPDATE users SET google_sub = COALESCE(google_sub, $1) WHERE id = $2',
-        [sub, user.id]
-      )
+    const existingUser = existingRes.rows[0]
+    if (!existingUser) {
+      throw unauthorized('E-mail não autorizado. Solicite um convite ao administrador do sistema.')
+    }
+
+    if (!existingUser.is_active || existingUser.invite_status === 'INATIVO') {
+      throw unauthorized('Sua conta está inativa. Solicite ativação ao administrador.')
+    }
+
+    const wasPendingInvite = existingUser.invite_status === 'CONVITE_PENDENTE'
+    const emailPrefix = email.split('@')[0] || ''
+    const shouldAutoFillName =
+      wasPendingInvite &&
+      (!existingUser.name.trim() || existingUser.name.trim().toLowerCase() === emailPrefix)
+    const resolvedName = shouldAutoFillName ? displayName : existingUser.name
+
+    await query(
+      `UPDATE users
+       SET google_sub = COALESCE(google_sub, $1),
+           avatar_url = COALESCE($2, avatar_url),
+           invite_status = 'ATIVO',
+           name = $3
+       WHERE id = $4`,
+      [sub, avatarUrl, resolvedName, existingUser.id]
+    )
+
+    const user = {
+      id: existingUser.id,
+      name: resolvedName,
+      email: existingUser.email,
+      role: existingUser.role,
+      is_active: existingUser.is_active
     }
 
     await recordAuditLog({
       actorId: user.id,
-      action: 'AUTH_LOGIN_GOOGLE',
-      metadata: { ip: request.ip, email: user.email }
+      action: wasPendingInvite ? 'USER_INVITE_ACCEPTED_GOOGLE' : 'AUTH_LOGIN_GOOGLE',
+      metadata: {
+        ip: request.ip,
+        email: user.email,
+        activatedFromInvite: wasPendingInvite
+      }
     })
 
     return issueUserSession(user, reply)

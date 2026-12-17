@@ -22,6 +22,8 @@ export interface AdminUserSummary {
   email: string
   role: PlatformUserRole
   is_active: boolean
+  invite_status?: 'CONVITE_PENDENTE' | 'ATIVO' | 'INATIVO'
+  avatar_url?: string | null
   created_at: string
   membershipsCount: number
 }
@@ -73,11 +75,13 @@ export async function fetchAdminUsers(): Promise<AdminUserSummary[]> {
 }
 
 export async function createAdminUserApi(payload: {
-  name: string
+  authMode?: 'google_invite' | 'password'
+  name?: string
   email: string
-  password: string
+  password?: string
   role: PlatformUserRole
   isActive?: boolean
+  initialObraIds?: string[]
 }): Promise<AdminUserSummary> {
   const data = await apiRequestJson<{ user: AdminUserSummary }>('/api/admin/users', {
     method: 'POST',
