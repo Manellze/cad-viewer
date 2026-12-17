@@ -62,11 +62,14 @@ export function loadConfig(): AppConfig {
 
   const maxUploadMb = parseIntEnv(process.env.MAX_UPLOAD_MB, 500)
 
+  const smtpPort = parseIntEnv(process.env.SMTP_PORT, 587)
+  const smtpSecure = parseBoolEnv(process.env.SMTP_SECURE, smtpPort === 465)
+
   return {
     port: parseIntEnv(process.env.PORT, 3001),
     host: process.env.HOST ?? '0.0.0.0',
     nodeEnv,
-    appBaseUrl: (process.env.APP_BASE_URL ?? 'http://localhost:3001').replace(/\/+$/, ''),
+    appBaseUrl: (process.env.APP_BASE_URL ?? process.env.APP_URL ?? 'http://localhost:3001').replace(/\/+$/, ''),
     corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
     databaseUrl,
     jwtSecret,
@@ -77,11 +80,14 @@ export function loadConfig(): AppConfig {
     maxUploadBytes: maxUploadMb * 1024 * 1024,
     smtp: {
       host: process.env.SMTP_HOST?.trim() ?? '',
-      port: parseIntEnv(process.env.SMTP_PORT, 587),
-      secure: parseBoolEnv(process.env.SMTP_SECURE, false),
+      port: smtpPort,
+      secure: smtpSecure,
       user: process.env.SMTP_USER?.trim() ?? '',
       pass: process.env.SMTP_PASS ?? '',
-      from: process.env.SMTP_FROM?.trim() ?? 'AC CAD Platform <no-reply@accad.local>'
+      from:
+        process.env.SMTP_FROM?.trim() ||
+        process.env.MAIL_FROM?.trim() ||
+        'AC Gestão de Projetos <no-reply@accad.local>'
     },
     ai: {
       apiUrl: process.env.AI_API_URL?.trim() ?? '',

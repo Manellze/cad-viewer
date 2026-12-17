@@ -74,6 +74,13 @@ export async function fetchAdminUsers(): Promise<AdminUserSummary[]> {
   return data.users
 }
 
+export interface AdminEmailDeliveryInfo {
+  delivered: boolean
+  status: 'sent' | 'failed' | 'skipped'
+  mode: 'smtp' | 'log'
+  errorMessage?: string | null
+}
+
 export async function createAdminUserApi(payload: {
   authMode?: 'google_invite' | 'password'
   name?: string
@@ -82,12 +89,14 @@ export async function createAdminUserApi(payload: {
   role: PlatformUserRole
   isActive?: boolean
   initialObraIds?: string[]
-}): Promise<AdminUserSummary> {
-  const data = await apiRequestJson<{ user: AdminUserSummary }>('/api/admin/users', {
-    method: 'POST',
-    body: payload
-  })
-  return data.user
+}): Promise<{ user: AdminUserSummary; emailDelivery?: AdminEmailDeliveryInfo }> {
+  return apiRequestJson<{ user: AdminUserSummary; emailDelivery?: AdminEmailDeliveryInfo }>(
+    '/api/admin/users',
+    {
+      method: 'POST',
+      body: payload
+    }
+  )
 }
 
 export async function updateAdminUserApi(

@@ -1791,7 +1791,7 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
         void (async () => {
           btn.disabled = true
           try {
-            const created = await createAdminUserApi({
+            const { user: created, emailDelivery } = await createAdminUserApi({
               authMode: 'google_invite',
               email,
               ...(name ? { name } : {}),
@@ -1799,9 +1799,19 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
               initialObraIds
             })
             showNewUserForm = false
-            setSuccess(
-              `Convite Google Auth criado para ${created.email} (${created.role.toUpperCase()}). O acesso será ativado automaticamente no 1º login com o Google.`
-            )
+            if (emailDelivery?.status === 'sent') {
+              setSuccess(
+                `Convite Google Auth criado e e-mail enviado para ${created.email} (${created.role.toUpperCase()}).`
+              )
+            } else if (emailDelivery?.status === 'failed') {
+              setError(
+                `Convite criado para ${created.email}, mas o envio do e-mail SMTP falhou: ${emailDelivery.errorMessage || 'erro desconhecido'}. O usuário já pode acessar manualmente via Google Auth.`
+              )
+            } else {
+              setSuccess(
+                `Convite Google Auth criado para ${created.email} (${created.role.toUpperCase()}). Aviso: e-mail não disparado pois o SMTP não está configurado no servidor.`
+              )
+            }
             await refreshData()
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Falha ao convidar usuário.')
@@ -1819,7 +1829,7 @@ export function createAdminView(options: AdminViewOptions = {}): AdminViewContro
       void (async () => {
         btn.disabled = true
         try {
-          const created = await createAdminUserApi({
+          const { user: created } = await createAdminUserApi({
             authMode: 'password',
             name,
             email,

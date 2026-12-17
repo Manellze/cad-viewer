@@ -7,6 +7,7 @@ import {
   resolveObraAccess
 } from '../middleware/auth.js'
 import { recordAuditLog } from '../services/auditService.js'
+import { notificationService } from '../services/notificationService.js'
 import { isUuid } from '../types/domain.js'
 import { badRequest, notFound } from '../utils/httpError.js'
 
@@ -584,12 +585,13 @@ export async function kanbanRoutes(app: FastifyInstance): Promise<void> {
 
       const taskRes = await query<{
         id: string
+        title: string
         obra_id: string
         discipline_id: string | null
         document_id: string | null
         revision_id: string | null
       }>(
-        'SELECT id, obra_id, discipline_id, document_id, revision_id FROM kanban_tasks WHERE id = $1',
+        'SELECT id, title, obra_id, discipline_id, document_id, revision_id FROM kanban_tasks WHERE id = $1',
         [id]
       )
       const task = taskRes.rows[0]
@@ -627,6 +629,74 @@ export async function kanbanRoutes(app: FastifyInstance): Promise<void> {
           author_name: user.name
         }
       })
+
+      // Disparo assíncrono de notificação SMTP para @menções no comentário Kanban
+      const mentionMatches = Array.from(body.matchAll(/@([a-zA-Z0-9._%+-]+(?:@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})?)/g))
+        .map((m) => m[1]?.trim().toLowerCase() ?? '')
+        .filter(Boolean)
+
+      if (mentionMatches.length > 0) {
+        void (async () => {
+          try {
+            const uniqueTokens = Array.from(new Set(mentionMatches))
+            const usersRes = await query<{ id: string; name: string; email: string }>(
+              `SELECT id, name, email
+               FROM users
+               WHERE is_active = TRUE
+                 AND id <> $1
+                 AND (
+                   LOWER(email) = ANY($2::text[])
+                   OR LOWER(split_part(email, '@', 1)) = ANY($2::text[])
+                   OR LOWER(split_part(name, ' ', 1)) = ANY($2::text[])
+                 )`,
+              [user.id, uniqueTokens]
+            )
+            if (usersRes.rows.length === 0) return
+
+            const metaRes = await query<{
+              obra_code: string
+              obra_name: string
+              discipline_name: string | null
+              document_code: string | null
+              rev_label: string | null
+            }>(
+              `SELECT o.code AS obra_code, o.name AS obra_name,
+                      disc.name AS discipline_name,
+                      d.code AS document_code,
+                      r.rev_label
+               FROM obras o
+               LEFT JOIN disciplines disc ON disc.id = $2
+               LEFT JOIN documents d ON d.id = $3
+               LEFT JOIN revisions r ON r.id = $4
+               WHERE o.id = $1
+               LIMIT 1`,
+              [task.obra_id, task.discipline_id, task.document_id, task.revision_id]
+            )
+            const meta = metaRes.rows[0]
+            if (!meta) return
+
+            for (const recipient of usersRes.rows) {
+              await notificationService.notifyKanbanMention({
+                recipientEmail: recipient.email,
+                recipientName: recipient.name,
+                authorName: user.name,
+                obraId: task.obra_id,
+                obraCode: meta.obra_code,
+                obraName: meta.obra_name,
+                disciplineName: meta.discipline_name,
+                taskTitle: task.title,
+                commentBody: body,
+                documentId: task.document_id,
+                documentCode: meta.document_code,
+                revisionId: task.revision_id,
+                revLabel: meta.rev_label
+              })
+            }
+          } catch (err) {
+            console.error('[notification] Erro ao notificar @menção no Kanban:', err)
+          }
+        })()
+      }
 
       return reply.code(201).send({ comment })
     }

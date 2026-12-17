@@ -11,6 +11,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "db:reset:prod": "tsx src/scripts/resetProduction.ts",
+    "smtp:test": "tsx src/scripts/testSmtp.ts",
     "test:e2e": "tsx scripts/e2e-approval-flow.ts",
     "test:e2e:smoke": "tsx src/scripts/e2eSmoke.ts"
   },

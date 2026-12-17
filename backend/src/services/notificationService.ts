@@ -95,15 +95,42 @@ export interface MentionNotificationPayload {
   annotationBody: string
 }
 
+export interface UserInviteNotificationPayload {
+  recipientEmail: string
+  recipientName: string
+  invitedByName: string
+  role: string
+  obraLabels?: string[]
+}
+
+export interface KanbanMentionNotificationPayload {
+  recipientEmail: string
+  recipientName: string
+  authorName: string
+  obraId: string
+  obraCode: string
+  obraName: string
+  disciplineName?: string | null
+  taskTitle: string
+  commentBody: string
+  documentId?: string | null
+  documentCode?: string | null
+  revisionId?: string | null
+  revLabel?: string | null
+}
+
 export interface NotificationService {
   getSmtpPublicStatus(): SmtpPublicStatus
+  verifySmtpConnection(): Promise<{ ok: boolean; errorMessage: string | null }>
   sendEmail(message: EmailMessage): Promise<EmailSendResult>
   sendSmtpTestEmail(recipientEmail: string, actorId: string): Promise<EmailSendResult>
+  notifyUserInvited(payload: UserInviteNotificationPayload): Promise<EmailSendResult>
   notifyRevisionSubmitted(payload: RevisionSubmittedNotificationPayload): Promise<number>
   notifyObsoleteRevision(payload: ObsoleteNotificationPayload): Promise<number>
   notifyRevisionApproved(payload: ObsoleteNotificationPayload): Promise<number>
   notifyRevisionRejected(payload: RevisionRejectedNotificationPayload): Promise<boolean>
   notifyAnnotationMention(payload: MentionNotificationPayload): Promise<boolean>
+  notifyKanbanMention(payload: KanbanMentionNotificationPayload): Promise<boolean>
 }
 
 function buildDirectViewerUrl(
@@ -267,7 +294,48 @@ class EmailNotificationService implements NotificationService {
     }
   }
 
+  async verifySmtpConnection(): Promise<{ ok: boolean; errorMessage: string | null }> {
+    const transporter = this.getTransporter()
+    if (!transporter) {
+      return { ok: false, errorMessage: 'SMTP não configurado (SMTP_HOST ausente no .env).' }
+    }
+    try {
+      await transporter.verify()
+      return { ok: true, errorMessage: null }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { ok: false, errorMessage: msg }
+    }
+  }
+
   async sendSmtpTestEmail(recipientEmail: string, actorId: string): Promise<EmailSendResult> {
+    const verifyRes = await this.verifySmtpConnection()
+    if (!verifyRes.ok && config.smtp.host) {
+      await persistEmailLog({
+        eventType: 'SMTP_TEST',
+        recipientEmail,
+        subject: '[Teste SMTP] AC Gestão de Projetos — Validação de conexão',
+        status: 'failed',
+        errorMessage: `Falha em transporter.verify(): ${verifyRes.errorMessage}`
+      })
+      await recordAuditLog({
+        actorId,
+        action: 'SMTP_TEST_EXECUTED',
+        metadata: {
+          recipientEmail,
+          status: 'failed',
+          mode: 'smtp',
+          errorMessage: verifyRes.errorMessage
+        }
+      }).catch(() => {})
+      return {
+        delivered: false,
+        status: 'failed',
+        mode: 'smtp',
+        errorMessage: `Falha na conexão/autenticação SMTP: ${verifyRes.errorMessage}`
+      }
+    }
+
     const subject = '[Teste SMTP] AC Gestão de Projetos — Validação de conexão'
     const text = [
       'Este é um e-mail de teste disparado pela tela de Administração (Status SMTP).',
@@ -294,6 +362,64 @@ class EmailNotificationService implements NotificationService {
     }).catch(() => {})
 
     return res
+  }
+
+  async notifyUserInvited(payload: UserInviteNotificationPayload): Promise<EmailSendResult> {
+    const loginUrl = config.appBaseUrl.replace(/\/+$/, '')
+    const roleLabel = payload.role.toUpperCase()
+    const obrasSummary =
+      payload.obraLabels && payload.obraLabels.length > 0
+        ? payload.obraLabels.join(', ')
+        : payload.role === 'admin'
+          ? 'Acesso global (Administrador)'
+          : 'A ser liberado pelo administrador'
+
+    const subject = '[Convite] AC Gestão de Projetos — Seu acesso via Google Auth foi liberado'
+    const text = [
+      `Olá ${payload.recipientName},`,
+      '',
+      `${payload.invitedByName} convidou você para acessar a plataforma AC Gestão de Projetos (AC Engenharia).`,
+      `Perfil atribuído: ${roleLabel}`,
+      `Obras liberadas: ${obrasSummary}`,
+      '',
+      `Acesse com sua conta Google (${payload.recipientEmail}) pelo link abaixo:`,
+      loginUrl
+    ].join('\n')
+
+    const esc = (s: string): string =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+    const html = `
+      <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;background:#09172c;color:#f8fafc;border:1px solid #1d63c8;border-radius:8px;overflow:hidden;">
+        <div style="padding:18px 22px;background:#071324;border-bottom:2px solid #facc15;">
+          <div style="font-size:11px;letter-spacing:0.08em;color:#facc15;font-weight:700;">AC ENGENHARIA • CONVITE DE ACESSO</div>
+          <h2 style="margin:6px 0 0;font-size:18px;color:#ffffff;">AC Gestão de Projetos</h2>
+        </div>
+        <div style="padding:22px;font-size:14px;line-height:1.55;color:#cbd5e1;">
+          <p style="margin-top:0;">Olá <strong style="color:#ffffff;">${esc(payload.recipientName)}</strong>,</p>
+          <p><strong>${esc(payload.invitedByName)}</strong> liberou seu acesso na plataforma <strong>AC Gestão de Projetos</strong>.</p>
+          <div style="background:#06101e;border:1px solid rgba(255,255,255,0.12);border-radius:6px;padding:12px 14px;margin:16px 0;font-size:13px;">
+            <div><strong>E-mail autorizado:</strong> ${esc(payload.recipientEmail)}</div>
+            <div><strong>Perfil atribuído:</strong> ${esc(roleLabel)}</div>
+            <div><strong>Obras iniciais:</strong> ${esc(obrasSummary)}</div>
+          </div>
+          <p style="margin:20px 0;">
+            <a href="${esc(loginUrl)}" style="display:inline-block;padding:11px 18px;background:#1d63c8;color:#ffffff;text-decoration:none;font-weight:600;border-radius:5px;border-bottom:2px solid #facc15;">
+              Entrar com Google Auth
+            </a>
+          </p>
+          <p style="font-size:12px;color:#94a3b8;margin-bottom:0;">Link direto: ${esc(loginUrl)}</p>
+        </div>
+      </div>
+    `
+
+    return this.sendEmail({
+      to: payload.recipientEmail,
+      subject,
+      text,
+      html,
+      eventType: 'USER_INVITED_GOOGLE'
+    })
   }
 
   async notifyRevisionSubmitted(payload: RevisionSubmittedNotificationPayload): Promise<number> {
@@ -430,6 +556,40 @@ class EmailNotificationService implements NotificationService {
       obraId: payload.obraId,
       documentId: payload.documentId,
       revisionId: payload.revisionId
+    })
+    return res.status === 'sent' || res.status === 'skipped'
+  }
+
+  async notifyKanbanMention(payload: KanbanMentionNotificationPayload): Promise<boolean> {
+    const directUrl =
+      payload.documentId && payload.revisionId
+        ? buildDirectViewerUrl(payload.documentId, payload.revisionId)
+        : config.appBaseUrl.replace(/\/+$/, '')
+    const subject = `[Menção Kanban] ${payload.obraCode} · ${payload.taskTitle} — ${payload.authorName} mencionou você`
+    const text = [
+      `Olá ${payload.recipientName},`,
+      '',
+      `${payload.authorName} mencionou você em um comentário do Kanban na tarefa "${payload.taskTitle}":`,
+      `"${payload.commentBody}"`,
+      '',
+      `Obra: ${payload.obraCode} — ${payload.obraName}`,
+      payload.disciplineName ? `Disciplina: ${payload.disciplineName}` : null,
+      payload.documentCode
+        ? `Prancha / Revisão: ${payload.documentCode}${payload.revLabel ? ` (${payload.revLabel})` : ''}`
+        : null,
+      `Acessar sistema: ${directUrl}`
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\n')
+
+    const res = await this.sendEmail({
+      to: payload.recipientEmail,
+      subject,
+      text,
+      eventType: 'KANBAN_COMMENT_MENTION',
+      obraId: payload.obraId,
+      documentId: payload.documentId ?? null,
+      revisionId: payload.revisionId ?? null
     })
     return res.status === 'sent' || res.status === 'skipped'
   }

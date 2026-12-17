@@ -209,6 +209,31 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
           return userRow
         })
 
+        let emailDelivery: {
+          delivered: boolean
+          status: 'sent' | 'failed' | 'skipped'
+          mode: 'smtp' | 'log'
+          errorMessage?: string | null
+        } | null = null
+
+        if (authMode === 'google_invite') {
+          let obraLabels: string[] = []
+          if (rawObraIds.length > 0 && role !== 'admin') {
+            const obrasRes = await query<{ code: string; name: string }>(
+              'SELECT code, name FROM obras WHERE id = ANY($1::uuid[]) ORDER BY code ASC',
+              [rawObraIds]
+            )
+            obraLabels = obrasRes.rows.map((o) => `${o.code} — ${o.name}`)
+          }
+          emailDelivery = await notificationService.notifyUserInvited({
+            recipientEmail: created.email,
+            recipientName: created.name,
+            invitedByName: actor.name,
+            role: created.role,
+            obraLabels
+          })
+        }
+
         await recordAuditLog({
           actorId: actor.id,
           action: authMode === 'google_invite' ? 'USER_INVITED_GOOGLE' : 'USER_CREATED',
@@ -218,14 +243,17 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
             role: created.role,
             authMode,
             inviteStatus: created.invite_status,
-            initialObraIds: rawObraIds
+            initialObraIds: rawObraIds,
+            emailDeliveryStatus: emailDelivery?.status ?? null,
+            emailDeliveryError: emailDelivery?.errorMessage ?? null
           }
         })
         return reply.code(201).send({
           user: {
             ...created,
             membershipsCount: role === 'admin' ? 0 : rawObraIds.length
-          }
+          },
+          ...(emailDelivery ? { emailDelivery } : {})
         })
       } catch (err) {
         if ((err as { code?: string }).code === '23505') {
