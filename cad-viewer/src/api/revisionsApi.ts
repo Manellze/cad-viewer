@@ -500,6 +500,11 @@ export interface ObraFolderItem {
   approvedCount?: number
   inReviewCount?: number
   openAnnotationsCount?: number
+  latestRevLabel?: string | null
+  latestFileName?: string | null
+  latestDocCode?: string | null
+  latestUploadedAt?: string | null
+  searchableFiles?: string
 }
 
 export async function createObra(payload: {

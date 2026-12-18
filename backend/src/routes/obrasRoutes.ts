@@ -505,13 +505,43 @@ export async function obrasRoutes(app: FastifyInstance): Promise<void> {
         approved_count: string
         in_review_count: string
         open_annotations_count: string
+        latest_rev_label: string | null
+        latest_file_name: string | null
+        latest_doc_code: string | null
+        latest_uploaded_at: string | null
+        searchable_files: string | null
       }>(
         `SELECT f.id, f.obra_id, f.name, f.discipline_id, f.sort_order,
                 f.is_hidden, f.approval_mode, f.verifier_user_id, f.approver_user_id,
                 COUNT(DISTINCT d.id)::text AS document_count,
                 COUNT(DISTINCT d.id) FILTER (WHERE cr.status = 'approved')::text AS approved_count,
                 COUNT(DISTINCT r_rev.id)::text AS in_review_count,
-                COUNT(DISTINCT a_open.id)::text AS open_annotations_count
+                COUNT(DISTINCT a_open.id)::text AS open_annotations_count,
+                (SELECT r_last.rev_label
+                 FROM revisions r_last
+                 JOIN documents d_last ON d_last.id = r_last.document_id
+                 WHERE d_last.obra_id = f.obra_id AND d_last.discipline_id = f.discipline_id
+                 ORDER BY r_last.uploaded_at DESC, r_last.seq_number DESC
+                 LIMIT 1) AS latest_rev_label,
+                (SELECT r_last.file_name
+                 FROM revisions r_last
+                 JOIN documents d_last ON d_last.id = r_last.document_id
+                 WHERE d_last.obra_id = f.obra_id AND d_last.discipline_id = f.discipline_id
+                 ORDER BY r_last.uploaded_at DESC, r_last.seq_number DESC
+                 LIMIT 1) AS latest_file_name,
+                (SELECT d_last.code
+                 FROM revisions r_last
+                 JOIN documents d_last ON d_last.id = r_last.document_id
+                 WHERE d_last.obra_id = f.obra_id AND d_last.discipline_id = f.discipline_id
+                 ORDER BY r_last.uploaded_at DESC, r_last.seq_number DESC
+                 LIMIT 1) AS latest_doc_code,
+                (SELECT r_last.uploaded_at
+                 FROM revisions r_last
+                 JOIN documents d_last ON d_last.id = r_last.document_id
+                 WHERE d_last.obra_id = f.obra_id AND d_last.discipline_id = f.discipline_id
+                 ORDER BY r_last.uploaded_at DESC, r_last.seq_number DESC
+                 LIMIT 1) AS latest_uploaded_at,
+                STRING_AGG(DISTINCT COALESCE(d.code, '') || ' ' || COALESCE(d.title, '') || ' ' || COALESCE(r_all.rev_label, '') || ' ' || COALESCE(r_all.file_name, ''), ' ') AS searchable_files
          FROM obra_folders f
          LEFT JOIN documents d
            ON d.obra_id = f.obra_id AND d.discipline_id = f.discipline_id
@@ -549,7 +579,12 @@ export async function obrasRoutes(app: FastifyInstance): Promise<void> {
           documentCount: Number(r.document_count),
           approvedCount: Number(r.approved_count),
           inReviewCount: Number(r.in_review_count),
-          openAnnotationsCount: Number(r.open_annotations_count)
+          openAnnotationsCount: Number(r.open_annotations_count),
+          latestRevLabel: r.latest_rev_label ?? null,
+          latestFileName: r.latest_file_name ?? null,
+          latestDocCode: r.latest_doc_code ?? null,
+          latestUploadedAt: r.latest_uploaded_at ?? null,
+          searchableFiles: r.searchable_files ? r.searchable_files.slice(0, 2000) : ''
         }))
       }
     }

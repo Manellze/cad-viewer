@@ -116,7 +116,7 @@ export function createProjectManagementView(
       <div class="pm-toast pm-toast--success" data-role="pm-success" hidden></div>
     </div>
 
-    <!-- Nível 1: Seleção de Obras -->
+    <!-- Nível 1/2 Unificado: Layout Mestre-Detalhe (Obras à Esquerda | Pastas à Direita) -->
     <section class="pm-level pm-level--obras" data-role="pm-level-obras">
       <div class="pm-page-header">
         <span class="corner-tick corner-tick--tl" aria-hidden="true"></span>
@@ -129,7 +129,7 @@ export function createProjectManagementView(
             <span>PORTFÓLIO DE EMPREENDIMENTOS</span>
           </div>
           <h1 class="pm-page-title">Gestão de Projetos</h1>
-          <p class="pm-page-subtitle">Selecione uma obra para acessar suas pastas, disciplinas e revisões.</p>
+          <p class="pm-page-subtitle">Selecione uma obra na coluna esquerda para explorar pastas, disciplinas e revisões no painel ao lado.</p>
         </div>
 
         <div class="pm-header-actions">
@@ -179,70 +179,82 @@ export function createProjectManagementView(
         </div>
       </div>
 
-      <div class="pm-obras-grid" data-role="pm-obras-grid"></div>
-    </section>
-
-    <!-- Nível 2: Pastas da Obra -->
-    <section class="pm-level pm-level--folders" data-role="pm-level-folders" hidden>
-      <div class="pm-page-header">
-        <span class="corner-tick corner-tick--tl" aria-hidden="true"></span>
-        <span class="corner-tick corner-tick--tr" aria-hidden="true"></span>
-        <span class="corner-tick corner-tick--bl" aria-hidden="true"></span>
-        <span class="corner-tick corner-tick--br" aria-hidden="true"></span>
-
-        <div class="pm-page-title-block">
-          <div class="pm-folders-breadcrumb-row">
-            <button type="button" class="btn-back-tech" data-action="pm-back-to-obras">
-              <span>←</span>
-              <span>Voltar para Obras</span>
-            </button>
-            <span class="pm-obra-code-tag" data-role="pm-folders-obra-code">OBRA</span>
-            <span class="pm-status-badge pm-status-badge--active" data-role="pm-folders-obra-status">● ATIVA</span>
+      <div class="master-detail" data-role="pm-master-detail">
+        <!-- Coluna Esquerda: Lista Compacta de Obras -->
+        <aside class="md-obras-col" aria-label="Obras Cadastradas">
+          <div class="md-obras-col__header">
+            <span class="md-obras-col__title">OBRAS</span>
+            <span class="folders-count-badge" data-role="pm-obras-count">0</span>
           </div>
-          <h1 class="pm-page-title" data-role="pm-folders-obra-title">Pastas da Obra</h1>
-          <p class="pm-page-subtitle" data-role="pm-obra-subtitle"></p>
-        </div>
+          <div class="md-obras-list" data-role="pm-obras-grid"></div>
+        </aside>
 
-        <div class="pm-header-actions">
-          <button type="button" class="btn-primary-tech" data-action="pm-add-folder" hidden>
-            <span class="btn-dot" aria-hidden="true"></span>
-            <span>+ Pasta Extra</span>
-          </button>
+        <!-- Coluna Direita: Detalhe da Obra Selecionada & Pastas -->
+        <div class="md-detail-col" data-role="pm-level-folders">
+          <div class="md-detail-empty" data-role="pm-detail-empty" hidden>
+            <div class="pm-page-kicker pm-page-kicker--center">NENHUMA OBRA SELECIONADA</div>
+            <p class="pm-page-subtitle">Selecione uma obra à esquerda ou cadastre uma nova obra para visualizar suas pastas.</p>
+          </div>
+
+          <div class="md-detail-content" data-role="pm-detail-content">
+            <div class="pm-page-header md-obra-header">
+              <span class="corner-tick corner-tick--tl" aria-hidden="true"></span>
+              <span class="corner-tick corner-tick--tr" aria-hidden="true"></span>
+              <span class="corner-tick corner-tick--bl" aria-hidden="true"></span>
+              <span class="corner-tick corner-tick--br" aria-hidden="true"></span>
+
+              <div class="pm-page-title-block">
+                <div class="pm-folders-breadcrumb-row">
+                  <span class="pm-obra-code-tag" data-role="pm-folders-obra-code">OBRA</span>
+                  <span class="pm-status-badge pm-status-badge--active" data-role="pm-folders-obra-status">● ATIVA</span>
+                </div>
+                <h2 class="pm-page-title md-obra-header__title" data-role="pm-folders-obra-title">Pastas da Obra</h2>
+                <p class="pm-page-subtitle" data-role="pm-obra-subtitle"></p>
+              </div>
+
+              <div class="pm-header-actions">
+                <button type="button" class="btn-primary-tech" data-action="pm-add-folder" hidden>
+                  <span class="btn-dot" aria-hidden="true"></span>
+                  <span>+ Pasta Extra</span>
+                </button>
+              </div>
+            </div>
+
+            <section class="folders-section-card" data-role="pm-folders-section" aria-label="Pastas e Disciplinas da Obra">
+              <div class="folders-toolbar md-folders-toolbar">
+                <div class="folders-toolbar-left md-folders-toolbar-left">
+                  <div class="folders-count-label">
+                    <span>PASTAS DA OBRA</span>
+                    <span class="folders-count-badge" data-role="pm-folders-heading">0 de 0 pasta(s)</span>
+                  </div>
+
+                  <div class="pm-search-box md-folder-search-box">
+                    <svg class="pm-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <circle cx="11" cy="11" r="8"></circle>
+                      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <input
+                      type="search"
+                      class="pm-search-input-field md-folder-search-input"
+                      data-role="pm-folder-search"
+                      placeholder="Pesquisar pasta, disciplina ou arquivo/revisão..."
+                    />
+                  </div>
+
+                  <label class="toggle-check-pill">
+                    <input type="checkbox" data-role="pm-hide-empty-folders" />
+                    <span>Ocultar vazias</span>
+                  </label>
+                </div>
+
+                <div class="folders-summary-right" data-role="pm-folders-summary">0 pastas com documentos</div>
+              </div>
+
+              <div class="folders-grid md-folders-grid" data-role="pm-folders-list"></div>
+            </section>
+          </div>
         </div>
       </div>
-
-      <section class="folders-section-card" data-role="pm-folders-section" aria-label="Pastas e Disciplinas da Obra">
-        <div class="folders-toolbar">
-          <div class="folders-toolbar-left">
-            <div class="folders-count-label">
-              <span>PASTAS DA OBRA</span>
-              <span class="folders-count-badge" data-role="pm-folders-heading">31</span>
-            </div>
-
-            <div class="pm-search-box">
-              <svg class="pm-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <input
-                type="search"
-                class="pm-search-input-field"
-                data-role="pm-folder-search"
-                placeholder="Busca rápida de pasta..."
-              />
-            </div>
-
-            <label class="toggle-check-pill">
-              <input type="checkbox" data-role="pm-hide-empty-folders" />
-              <span>Ocultar pastas vazias</span>
-            </label>
-          </div>
-
-          <div class="folders-summary-right" data-role="pm-folders-summary">0 pastas com documentos</div>
-        </div>
-
-        <div class="folders-grid" data-role="pm-folders-list"></div>
-      </section>
     </section>
 
     <!-- Nível 3: Arquivos da Pasta -->
@@ -293,8 +305,10 @@ export function createProjectManagementView(
   `
 
   const levelObrasEl = root.querySelector<HTMLElement>('[data-role="pm-level-obras"]')!
-  const levelFoldersEl = root.querySelector<HTMLElement>('[data-role="pm-level-folders"]')!
   const levelFilesEl = root.querySelector<HTMLElement>('[data-role="pm-level-files"]')!
+  const detailEmptyEl = root.querySelector<HTMLDivElement>('[data-role="pm-detail-empty"]')!
+  const detailContentEl = root.querySelector<HTMLDivElement>('[data-role="pm-detail-content"]')!
+  const obrasCountBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="pm-obras-count"]')!
   const obrasGridEl = root.querySelector<HTMLDivElement>('[data-role="pm-obras-grid"]')!
   const obraSearchInput = root.querySelector<HTMLInputElement>('[data-role="pm-obra-search"]')!
   const obraStatusFilterEl = root.querySelector<HTMLSelectElement>('[data-role="pm-obra-status-filter"]')!
@@ -310,7 +324,6 @@ export function createProjectManagementView(
   const filesBreadcrumbEl = root.querySelector<HTMLElement>('[data-role="pm-files-breadcrumb"]')!
   const filesFolderTitleEl = root.querySelector<HTMLHeadingElement>('[data-role="pm-files-folder-title"]')!
   const filesKpisEl = root.querySelector<HTMLDivElement>('[data-role="pm-files-kpis"]')!
-  const backToObrasBtn = root.querySelector<HTMLButtonElement>('[data-action="pm-back-to-obras"]')!
   const backToFoldersBtn = root.querySelector<HTMLButtonElement>('[data-action="pm-back-to-folders"]')!
   const subtitleEl = root.querySelector<HTMLSpanElement>('[data-role="pm-obra-subtitle"]')!
   const newObraBtn = root.querySelector<HTMLButtonElement>('[data-action="pm-new-obra"]')!
@@ -334,6 +347,8 @@ export function createProjectManagementView(
   let obras: readonly ObraItem[] = []
   let disciplines: readonly DisciplineItem[] = []
   let folders: ObraFolderItem[] = []
+  let isLoadingFolders = false
+  let foldersRequestSeq = 0
   let items: DocWithRevs[] = []
   const DOCS_PAGE_SIZE = 20
   let docsTotal = 0
@@ -828,11 +843,14 @@ export function createProjectManagementView(
   }
 
   const syncLevelVisibility = (): void => {
-    levelObrasEl.hidden = currentLevel !== 'obras'
-    levelFoldersEl.hidden = currentLevel !== 'folders'
-    levelFilesEl.hidden = currentLevel !== 'files'
+    const isFilesLevel = currentLevel === 'files'
+    levelObrasEl.hidden = isFilesLevel
+    levelFilesEl.hidden = !isFilesLevel
 
-    const obra = obras.find((o) => o.id === activeObraId)
+    const obra = obras.find((o) => o.id === activeObraId) ?? null
+    detailEmptyEl.hidden = Boolean(obra)
+    detailContentEl.hidden = !obra
+
     if (obra) {
       const normalized = normalizeObraStatus(obra.status)
       const statusLabel = formatObraStatusLabel(obra.status).toUpperCase()
@@ -850,14 +868,14 @@ export function createProjectManagementView(
       const engineerLabel = obra.responsible_engineer
         ? `Eng.: ${obra.responsible_engineer}`
         : 'Eng. responsável não informado'
-      const locationLabel = obra.location || 'Localização não informada'
+      const locationLabel = obra.location || 'Cidade não informada'
       subtitleEl.textContent = `${engineerLabel} • ${locationLabel}`
 
       filesFolderTitleEl.textContent = selectedFolderName || 'Arquivos da Pasta'
       filesBreadcrumbEl.innerHTML = `
-        <button type="button" class="pm-breadcrumb__link" data-action="pm-back-to-obras">Obras</button>
+        <button type="button" class="pm-breadcrumb__link" data-action="pm-back-to-obras">Obras e Pastas</button>
         <span class="pm-breadcrumb__sep">/</span>
-        <button type="button" class="pm-breadcrumb__link" data-action="pm-back-to-folders">${escapeHtml(obra.name)}</button>
+        <button type="button" class="pm-breadcrumb__link" data-action="pm-back-to-folders">${escapeHtml(obra.code)} — ${escapeHtml(obra.name)}</button>
         <span class="pm-breadcrumb__sep">/</span>
         <span class="pm-breadcrumb__current">${escapeHtml(selectedFolderName || 'Pasta')}</span>
       `
@@ -889,27 +907,24 @@ export function createProjectManagementView(
   const renderObrasGrid = (): void => {
     if (obras.length === 0) {
       updatePortfolioKpis([])
+      obrasCountBadgeEl.textContent = '0'
       if (!can('manage_obras')) {
         obrasGridEl.innerHTML = `
-          <div class="pm-page-header pm-empty-obras" data-role="pm-no-obras-restricted">
-            <div class="pm-empty-obras__inner">
-              <div class="pm-page-kicker pm-page-kicker--center">NENHUMA OBRA LIBERADA</div>
-              <p class="pm-page-subtitle">Você ainda não possui obras vinculadas. Solicite liberação ao administrador.</p>
-            </div>
+          <div class="md-obras-empty" data-role="pm-no-obras-restricted">
+            <div class="pm-page-kicker pm-page-kicker--center">NENHUMA OBRA LIBERADA</div>
+            <p class="pm-page-subtitle">Você ainda não possui obras vinculadas. Solicite liberação ao administrador.</p>
           </div>
         `
         return
       }
       obrasGridEl.innerHTML = `
-        <div class="pm-page-header pm-empty-obras">
-          <div class="pm-empty-obras__inner">
-            <div class="pm-page-kicker pm-page-kicker--center">NENHUMA OBRA CADASTRADA</div>
-            <p class="pm-page-subtitle">Comece cadastrando sua primeira obra para criar automaticamente as 31 pastas padrão do projeto.</p>
-            <button type="button" class="btn-primary-tech" data-action="pm-first-obra">
-              <span class="btn-dot" aria-hidden="true"></span>
-              <span>+ Cadastrar Primeira Obra</span>
-            </button>
-          </div>
+        <div class="md-obras-empty">
+          <div class="pm-page-kicker pm-page-kicker--center">NENHUMA OBRA CADASTRADA</div>
+          <p class="pm-page-subtitle">Cadastre sua primeira obra para gerar automaticamente as 31 pastas padrão.</p>
+          <button type="button" class="btn-primary-tech" data-action="pm-first-obra">
+            <span class="btn-dot" aria-hidden="true"></span>
+            <span>+ Cadastrar Primeira Obra</span>
+          </button>
         </div>
       `
       return
@@ -927,14 +942,14 @@ export function createProjectManagementView(
     })
 
     updatePortfolioKpis(filtered)
+    obrasCountBadgeEl.textContent =
+      filtered.length === obras.length ? String(obras.length) : `${filtered.length}/${obras.length}`
 
     if (filtered.length === 0) {
       obrasGridEl.innerHTML = `
-        <div class="pm-page-header pm-empty-obras">
-          <div class="pm-empty-obras__inner">
-            <div class="pm-page-kicker pm-page-kicker--center">NENHUM REGISTRO ENCONTRADO</div>
-            <p class="pm-page-subtitle">Nenhuma obra corresponde ao filtro aplicado.</p>
-          </div>
+        <div class="md-obras-empty">
+          <div class="pm-page-kicker pm-page-kicker--center">NENHUM REGISTRO</div>
+          <p class="pm-page-subtitle">Nenhuma obra corresponde ao filtro aplicado.</p>
         </div>
       `
       return
@@ -954,75 +969,43 @@ export function createProjectManagementView(
             : normalized === 'pausada'
               ? 'pm-status-badge--paused'
               : 'pm-status-badge--done'
-        const engineerLabel = o.responsible_engineer
-          ? `Eng.: ${o.responsible_engineer}`
-          : 'Eng. responsável não informado'
-        const locationLabel = o.location || 'Localização não informada'
+        const locationLabel = o.location || 'Cidade não informada'
+        const isSelected = o.id === activeObraId
 
         return `
           <article
-            class="pm-obra-card obra-card"
+            class="md-obra-item obra-card${isSelected ? ' is-selected' : ''}"
             role="button"
             tabindex="0"
+            aria-current="${isSelected ? 'true' : 'false'}"
             data-open-obra-id="${escapeHtml(o.id)}"
-            aria-label="Abrir pastas da obra ${escapeHtml(o.code)} — ${escapeHtml(o.name)}"
+            aria-label="Selecionar obra ${escapeHtml(o.code)} — ${escapeHtml(o.name)}"
           >
-            <span class="corner-tick corner-tick--tl" aria-hidden="true"></span>
-            <span class="corner-tick corner-tick--tr" aria-hidden="true"></span>
-            <span class="corner-tick corner-tick--bl" aria-hidden="true"></span>
-            <span class="corner-tick corner-tick--br" aria-hidden="true"></span>
-
-            <div class="pm-obra-card__top">
+            <div class="md-obra-item__top">
               <span class="pm-obra-code-tag">${escapeHtml(o.code)}</span>
               <span class="pm-status-badge ${statusClass}">● ${escapeHtml(statusLabel)}</span>
             </div>
 
-            <div class="pm-obra-card__body">
-              <h2 class="pm-obra-card__title">${escapeHtml(o.name)}</h2>
+            <h3 class="md-obra-item__name">${escapeHtml(o.name)}</h3>
 
-              <div class="pm-obra-meta-list">
-                <div class="pm-obra-meta-row">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="12" cy="7" r="4"></circle>
-                  </svg>
-                  <span>${escapeHtml(engineerLabel)}</span>
-                </div>
-                <div class="pm-obra-meta-row">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-                    <circle cx="12" cy="10" r="3"></circle>
-                  </svg>
-                  <span>${escapeHtml(locationLabel)}</span>
-                </div>
-              </div>
-
-              <div class="pm-obra-metrics-grid">
-                <div class="pm-metric-cell">
-                  <span class="pm-metric-label">Docs</span>
-                  <span class="pm-metric-value">${docsCount}</span>
-                </div>
-                <div class="pm-metric-cell">
-                  <span class="pm-metric-label">Vigentes</span>
-                  <span class="pm-metric-value pm-metric-value--green">${vigCount}</span>
-                </div>
-                <div class="pm-metric-cell">
-                  <span class="pm-metric-label">Validação</span>
-                  <span class="pm-metric-value pm-metric-value--yellow">${valCount}</span>
-                </div>
-                <div class="pm-metric-cell">
-                  <span class="pm-metric-label">Pendências</span>
-                  <span class="pm-metric-value pm-metric-value--red">${pendCount}</span>
-                </div>
-              </div>
+            <div class="md-obra-item__meta">
+              <span class="md-obra-item__city" title="${escapeHtml(locationLabel)}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                  <circle cx="12" cy="10" r="3"></circle>
+                </svg>
+                <span>${escapeHtml(locationLabel)}</span>
+              </span>
+              <span class="md-obra-item__docs">${docsCount} ${docsCount === 1 ? 'doc' : 'docs'}</span>
             </div>
 
-            <div class="pm-obra-card__footer">
-              <button type="button" class="pm-btn-open-folders" tabindex="-1" data-open-obra-id="${escapeHtml(o.id)}">
-                <span>Abrir pastas</span>
-                <span class="pm-btn-open-folders__arrow" aria-hidden="true">→</span>
-              </button>
-              <button type="button" class="pm-btn-card-quick" data-info-obra-id="${escapeHtml(o.id)}" title="Detalhes da obra">
+            <div class="md-obra-item__footer">
+              <div class="md-obra-item__stats">
+                <span class="md-mini-stat md-mini-stat--green" title="Vigentes">Vig ${vigCount}</span>
+                <span class="md-mini-stat md-mini-stat--yellow" title="Em validação">Val ${valCount}</span>
+                ${pendCount > 0 ? `<span class="md-mini-stat md-mini-stat--red" title="Pendências">Pend ${pendCount}</span>` : ''}
+              </div>
+              <button type="button" class="md-obra-item__details-btn" data-info-obra-id="${escapeHtml(o.id)}" title="Detalhes da obra">
                 Detalhes
               </button>
             </div>
@@ -1059,17 +1042,42 @@ export function createProjectManagementView(
     const fNeedle = folderSearchQuery.trim().toLowerCase()
     const isAdmin = can('manage_obras')
 
+    if (!activeObraId) {
+      foldersHeadingEl.textContent = '0 de 0 pasta(s)'
+      foldersSummaryEl.textContent = '0 pastas com documentos'
+      foldersListEl.innerHTML = ''
+      return
+    }
+
+    if (isLoadingFolders && folders.length === 0) {
+      foldersHeadingEl.textContent = 'Carregando...'
+      foldersSummaryEl.textContent = 'Carregando pastas...'
+      foldersListEl.innerHTML = `
+        <div class="folders-empty-state">
+          <div class="pm-page-kicker pm-page-kicker--center">CARREGANDO PASTAS DA OBRA</div>
+          <p class="pm-page-subtitle">Consultando disciplinas, documentos e última revisão...</p>
+        </div>
+      `
+      return
+    }
+
     const populatedCount = folders.filter((f) => f.documentCount > 0).length
     const visibleFolders = folders.filter((f) => {
-      if (fNeedle && !f.name.toLowerCase().includes(fNeedle)) return false
       if (hideEmptyFolders && f.documentCount === 0) return false
-      return true
+      if (!fNeedle) return true
+      const searchable = [
+        f.name,
+        f.latestRevLabel ?? '',
+        f.latestFileName ?? '',
+        f.latestDocCode ?? '',
+        f.searchableFiles ?? ''
+      ]
+        .join(' ')
+        .toLowerCase()
+      return searchable.includes(fNeedle)
     })
 
-    foldersHeadingEl.textContent =
-      visibleFolders.length === folders.length
-        ? String(folders.length)
-        : `${visibleFolders.length} de ${folders.length}`
+    foldersHeadingEl.textContent = `${visibleFolders.length} de ${folders.length} pasta(s)`
 
     foldersSummaryEl.textContent =
       populatedCount === 1 ? '1 pasta com documentos' : `${populatedCount} pastas com documentos`
@@ -1077,8 +1085,8 @@ export function createProjectManagementView(
     if (visibleFolders.length === 0) {
       foldersListEl.innerHTML = `
         <div class="folders-empty-state">
-          <div class="pm-page-kicker pm-page-kicker--center">NENHUMA PASTA VISÍVEL</div>
-          <p class="pm-page-subtitle">Ajuste a busca rápida ou desmarque "Ocultar pastas vazias".</p>
+          <div class="pm-page-kicker pm-page-kicker--center">NENHUMA PASTA ENCONTRADA</div>
+          <p class="pm-page-subtitle">Nenhuma pasta ou arquivo corresponde ao filtro aplicado.</p>
         </div>
       `
       return
@@ -1101,10 +1109,20 @@ export function createProjectManagementView(
           ? `<span class="folder-hide-action" data-toggle-folder-hide="${escapeHtml(f.id)}" data-is-hidden="${String(Boolean(f.isHidden))}" title="${f.isHidden ? 'Exibir pasta para usuários' : 'Ocultar pasta vazia'}">${f.isHidden ? 'Exibir' : 'Ocultar'}</span>`
           : ''
 
+        const latestRevHtml =
+          f.latestRevLabel || f.latestFileName
+            ? `
+              <div class="folder-latest-rev" title="${escapeHtml([f.latestDocCode, f.latestRevLabel, f.latestFileName].filter(Boolean).join(' · '))}">
+                ${f.latestRevLabel ? `<span class="folder-latest-rev__pill">${escapeHtml(f.latestRevLabel)}</span>` : ''}
+                <span class="folder-latest-rev__file">${escapeHtml(f.latestFileName || f.latestDocCode || 'Revisão recente')}</span>
+              </div>
+            `
+            : `<div class="folder-latest-rev folder-latest-rev--empty">Sem revisões enviadas</div>`
+
         return `
           <button
             type="button"
-            class="folder-card ${stateClass} ${hiddenClass}"
+            class="folder-card md-folder-card ${stateClass} ${hiddenClass}"
             data-folder-id="${escapeHtml(discKey)}"
             data-folder-name="${escapeHtml(f.name)}"
             title="${escapeHtml(f.name)} — Docs: ${total}, Vigentes: ${vig}"
@@ -1122,6 +1140,8 @@ export function createProjectManagementView(
                 <span class="folder-arrow" aria-hidden="true">→</span>
               </div>
             </div>
+
+            ${latestRevHtml}
 
             <div class="folder-stats-row">
               <div class="folder-stat"><span>Docs:</span><strong>${total}</strong></div>
@@ -1541,8 +1561,9 @@ export function createProjectManagementView(
     syncLevelVisibility()
     renderObrasGrid()
 
-    if (!activeObraId || currentLevel === 'obras') {
+    if (!activeObraId) {
       folders = []
+      isLoadingFolders = false
       items = []
       docsTotal = 0
       docsHasMore = false
@@ -1551,23 +1572,34 @@ export function createProjectManagementView(
       return
     }
 
+    const reqSeq = ++foldersRequestSeq
+    const targetObraId = activeObraId
+
     try {
       setError(null)
-      if (currentLevel === 'folders') {
-        // Nível 2: carrega somente os metadados das pastas (sem N+1 de documentos/revisões)
-        folders = await listObraFolders(activeObraId).catch(() => [] as ObraFolderItem[])
+      if (currentLevel !== 'files') {
+        // Modo Mestre-Detalhe: carrega somente os metadados + última revisão das pastas da obra selecionada
+        isLoadingFolders = true
+        renderFolders()
+        const loaded = await listObraFolders(targetObraId).catch(() => [] as ObraFolderItem[])
+        if (reqSeq !== foldersRequestSeq || activeObraId !== targetObraId) return
+        folders = loaded
+        isLoadingFolders = false
         renderFolders()
         return
       }
 
-      // Nível 3: carrega a pasta ativa paginada em 1 única consulta (includeRevisions=1)
+      // Nível 3 (Arquivos da Pasta): carrega a pasta ativa paginada em 1 única consulta (includeRevisions=1)
       const [loadedFolders] = await Promise.all([
-        listObraFolders(activeObraId).catch(() => folders),
+        listObraFolders(targetObraId).catch(() => folders),
         loadFolderDocumentsPage(false)
       ])
+      if (reqSeq !== foldersRequestSeq || activeObraId !== targetObraId) return
       folders = loadedFolders
+      isLoadingFolders = false
       renderFolders()
     } catch (err) {
+      isLoadingFolders = false
       if (err instanceof ApiError && err.status === 401) return
       setError(err instanceof Error ? err.message : 'Falha ao carregar projetos da obra.')
     }
@@ -1598,11 +1630,15 @@ export function createProjectManagementView(
 
   const openObraFolders = (nextObraId: string): void => {
     if (!nextObraId) return
+    const changedObra = activeObraId !== nextObraId
     clearToasts()
     closeTopDrawer()
     activeObraId = nextObraId
     selectedFolderId = ''
     selectedFolderName = ''
+    if (changedObra) {
+      folders = []
+    }
     folderSearchQuery = ''
     folderSearchInput.value = ''
     searchQuery = ''
@@ -1628,9 +1664,10 @@ export function createProjectManagementView(
     closeTopDrawer()
     selectedFolderId = ''
     selectedFolderName = ''
-    currentLevel = 'obras'
+    currentLevel = 'folders'
     syncLevelVisibility()
     renderObrasGrid()
+    renderFolders()
   }
 
   const goBackToFolders = (): void => {
@@ -1640,10 +1677,10 @@ export function createProjectManagementView(
     selectedFolderName = ''
     currentLevel = 'folders'
     syncLevelVisibility()
+    renderObrasGrid()
     renderFolders()
   }
 
-  backToObrasBtn.addEventListener('click', goBackToObras)
   backToFoldersBtn.addEventListener('click', goBackToFolders)
   filesBreadcrumbEl.addEventListener('click', (e) => {
     const btn = (e.target instanceof HTMLElement ? e.target : null)?.closest<HTMLButtonElement>('[data-action]')
@@ -2016,17 +2053,26 @@ export function createProjectManagementView(
       expandedHistoryRevId = null
       historyCache.clear()
 
-      if (currentLevel !== 'obras' && (!activeObraId || !obras.some((o) => o.id === activeObraId))) {
-        currentLevel = 'obras'
-        activeObraId = null
+      const hasCurrentValid = Boolean(activeObraId && obras.some((o) => o.id === activeObraId))
+      const hasCtxValid = Boolean(ctx.obraId && obras.some((o) => o.id === ctx.obraId))
+
+      if (!hasCurrentValid) {
+        activeObraId = hasCtxValid ? ctx.obraId : obras[0]?.id ?? null
         selectedFolderId = ''
         selectedFolderName = ''
+        folderSearchQuery = ''
+        folderSearchInput.value = ''
+        folders = []
+        currentLevel = activeObraId ? 'folders' : 'obras'
+      } else if (currentLevel === 'obras' && activeObraId) {
+        currentLevel = 'folders'
       }
 
-      if (currentLevel === 'obras') {
+      if (!activeObraId) {
         clearToasts()
         syncLevelVisibility()
         renderObrasGrid()
+        renderFolders()
         return
       }
 
