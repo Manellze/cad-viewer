@@ -339,7 +339,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
           <div class="bim-measure-hud" data-role="bim-measure-hud" role="region" aria-label="Medição 3D multipontos" hidden>
             <div class="bim-measure-hud__top">
               <div class="bim-measure-modes" role="group" aria-label="Modo de medição 3D">
-                <button type="button" class="bim-measure-mode-btn is-active" data-measure-mode="distance" aria-pressed="true" title="Medir distância em sequência (P1 → P2 → P3...)">
+                <button type="button" class="bim-measure-mode-btn is-active" data-measure-mode="distance" aria-pressed="true" title="Medir distância entre 2 pontos (P1 → P2)">
                   Distância
                 </button>
                 <button type="button" class="bim-measure-mode-btn" data-measure-mode="area" aria-pressed="false" title="Medir área e perímetro de polígono 3D (3+ pontos)">
@@ -1355,24 +1355,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
     if (state.mode === 'distance') {
       if (ptsCount === 0) {
         measureReadoutEl.innerHTML =
-          '<span class="bim-measure-hint">Clique sobre superfícies do modelo 3D para marcar P1 → P2 → P3...</span>'
+          '<span class="bim-measure-hint">Clique em P1 e P2 sobre o modelo 3D para medir a distância.</span>'
       } else if (ptsCount === 1) {
         const liveTxt =
           state.liveSegmentM !== null
-            ? `<strong class="bim-measure-val">${formatPtNumber(state.liveSegmentM, 2)} m</strong> <span class="bim-measure-sub">(trecho ao vivo)</span>`
-            : '<span class="bim-measure-hint">Clique no próximo ponto (P2) para medir o trecho.</span>'
+            ? `<strong class="bim-measure-val">${formatPtNumber(state.liveSegmentM, 2)} m</strong> <span class="bim-measure-sub">(ao vivo)</span>`
+            : '<span class="bim-measure-hint">Clique em P2 para concluir a medição.</span>'
         measureReadoutEl.innerHTML = `<span class="bim-measure-pill">P1 marcado</span> ${liveTxt}`
       } else {
-        const liveHtml =
-          state.liveSegmentM !== null
-            ? `<span class="bim-measure-sub">Próx.: ${formatPtNumber(state.liveSegmentM, 2)} m</span>`
-            : ''
-        const lastSeg = state.segmentLengthsM[state.segmentLengthsM.length - 1] ?? 0
         measureReadoutEl.innerHTML = `
           <span class="bim-measure-stat">Total: <strong class="bim-measure-val">${formatPtNumber(state.totalDistanceM, 2)} m</strong></span>
-          <span class="bim-measure-sub">Último: ${formatPtNumber(lastSeg, 2)} m</span>
-          ${liveHtml}
-          <span class="bim-measure-pill">${ptsCount} pts</span>
+          <span class="bim-measure-pill bim-measure-pill--closed">P1 → P2 · Clique p/ nova medição</span>
         `
       }
     } else {
@@ -1398,13 +1391,13 @@ export function createBimView(options: BimViewOptions): BimViewController {
       }
     }
 
-    if (state.segmentLengthsM.length > 0) {
+    if (state.mode === 'area' && state.segmentLengthsM.length > 0) {
       measureSegmentsEl.hidden = false
       measureSegmentsEl.innerHTML = state.segmentLengthsM
         .map((len, idx) => {
           const from = idx + 1
           const to =
-            state.mode === 'area' && state.areaClosed && idx === state.segmentLengthsM.length - 1
+            state.areaClosed && idx === state.segmentLengthsM.length - 1
               ? 1
               : idx + 2
           return `<span class="bim-measure-seg-chip">P${from}→P${to}: ${formatPtNumber(len, 2)} m</span>`
@@ -2516,7 +2509,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
       onStatusMessage?.(
         mode === 'area'
           ? 'Modo Medir Área 3D — marque 3 ou mais pontos e clique em P1, Fechar Área ou dê duplo clique.'
-          : 'Modo Medir Distância 3D — clique em sequência (P1 → P2 → P3...) para somar trechos.'
+          : 'Modo Medir Distância 3D — clique em P1 e P2 para medir diretamente.'
       )
     })
   })

@@ -418,15 +418,26 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let walkPitch = 0 // rad
   const pressedKeys = new Set<string>()
 
-  // Estado da Medição 3D Multipontos (estilo DWG: Distância & Área)
+  // Estado da Medição 3D (estilo DWG: Distância 2 pts & Área multipontos)
   let measureMode: BimMeasureMode = 'off'
   let measurePoints: BimMeasurePoint[] = []
   let measureAreaClosed = false
   let measureHoverPoint: BimMeasurePoint | null = null
   let measureHoverSnapClose = false
+  let measurePointMeshes: ThreeTypes.Mesh[] = []
   let measurePreviewDot: ThreeTypes.Mesh | null = null
   let measurePreviewLine: ThreeTypes.Line | null = null
   let measurePreviewCloseLine: ThreeTypes.Line | null = null
+  let measureLabelsOverlayEl: HTMLDivElement | null = null
+  let measureStaticLabels: Array<{
+    x: number
+    y: number
+    z: number
+    variant: 'segment' | 'area'
+    el: HTMLDivElement
+  }> = []
+  let measureLiveLabelEl: HTMLDivElement | null = null
+  let measureLiveAnchor: BimMeasurePoint | null = null
   let measureStaticDisposables: Array<() => void> = []
   let measurePreviewDisposables: Array<() => void> = []
   let lastEmittedLiveSegmentM: number | null = null
@@ -674,10 +685,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
     }
 
+    const distanceCompleted = measureMode === 'distance' && measurePoints.length >= 2
     let liveSegmentM: number | null = null
     if (
       measureMode !== 'off' &&
       !measureAreaClosed &&
+      !distanceCompleted &&
       measurePoints.length > 0 &&
       measureHoverPoint
     ) {
@@ -703,85 +716,106 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     onMeasureChange?.(snap)
   }
 
-  function getMeasureVisualScale(): number {
-    const span = Math.max(
-      2,
-      bboxMax.x - bboxMin.x,
-      bboxMax.y - bboxMin.y,
-      bboxMax.z - bboxMin.z
-    )
-    return Math.max(0.035, Math.min(0.14, span * 0.0055))
+  function isDistanceMeasurementComplete(): boolean {
+    return measureMode === 'distance' && measurePoints.length >= 2
   }
 
-  function createMeasureLabelSprite(
-    threeMod: ThreeModule,
+  function clearMeasureStaticLabels(): void {
+    for (const lbl of measureStaticLabels) {
+      lbl.el.remove()
+    }
+    measureStaticLabels = []
+  }
+
+  function addProjectedMeasureLabel(
+    x: number,
+    y: number,
+    z: number,
     text: string,
-    subText?: string,
-    variant: 'segment' | 'area' = 'segment'
-  ): { sprite: ThreeTypes.Sprite; dispose: () => void } {
-    const canvas = document.createElement('canvas')
-    const hasSub = Boolean(subText)
-    canvas.width = variant === 'area' ? 360 : 220
-    canvas.height = hasSub ? 104 : 68
-    const ctx = canvas.getContext('2d')!
-
-    const pad = 6
-    const w = canvas.width - pad * 2
-    const h = canvas.height - pad * 2
-    const r = 14
-
-    ctx.beginPath()
-    ctx.moveTo(pad + r, pad)
-    ctx.lineTo(pad + w - r, pad)
-    ctx.quadraticCurveTo(pad + w, pad, pad + w, pad + r)
-    ctx.lineTo(pad + w, pad + h - r)
-    ctx.quadraticCurveTo(pad + w, pad + h, pad + w - r, pad + h)
-    ctx.lineTo(pad + r, pad + h)
-    ctx.quadraticCurveTo(pad, pad + h, pad, pad + h - r)
-    ctx.lineTo(pad, pad + r)
-    ctx.quadraticCurveTo(pad, pad, pad + r, pad)
-    ctx.closePath()
-
-    ctx.fillStyle = variant === 'area' ? 'rgba(6, 16, 34, 0.94)' : 'rgba(7, 18, 36, 0.9)'
-    ctx.fill()
-    ctx.lineWidth = variant === 'area' ? 4 : 3
-    ctx.strokeStyle = '#facc15'
-    ctx.stroke()
-
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillStyle = variant === 'area' ? '#fef08a' : '#f8fafc'
-    ctx.font = variant === 'area'
-      ? '800 32px "JetBrains Mono", Consolas, monospace'
-      : '700 28px "JetBrains Mono", Consolas, monospace'
-    ctx.fillText(text, canvas.width / 2, hasSub ? canvas.height * 0.36 : canvas.height / 2 + 1)
-
+    subText: string | undefined,
+    variant: 'segment' | 'area'
+  ): void {
+    if (!measureLabelsOverlayEl) return
+    const el = document.createElement('div')
+    el.className = `bim-measure-tag bim-measure-tag--${variant}`
+    const mainSpan = document.createElement('span')
+    mainSpan.className = 'bim-measure-tag__main'
+    mainSpan.textContent = text
+    el.appendChild(mainSpan)
     if (subText) {
-      ctx.fillStyle = '#93c5fd'
-      ctx.font = '600 21px "JetBrains Mono", Consolas, monospace'
-      ctx.fillText(subText, canvas.width / 2, canvas.height * 0.72)
+      const subSpan = document.createElement('span')
+      subSpan.className = 'bim-measure-tag__sub'
+      subSpan.textContent = subText
+      el.appendChild(subSpan)
+    }
+    el.hidden = true
+    measureLabelsOverlayEl.appendChild(el)
+    measureStaticLabels.push({ x, y, z, variant, el })
+  }
+
+  function ensureMeasureLiveLabel(): HTMLDivElement | null {
+    if (!measureLabelsOverlayEl) return null
+    if (!measureLiveLabelEl) {
+      measureLiveLabelEl = document.createElement('div')
+      measureLiveLabelEl.className = 'bim-measure-tag bim-measure-tag--live'
+      measureLiveLabelEl.hidden = true
+      measureLabelsOverlayEl.appendChild(measureLiveLabelEl)
+    }
+    return measureLiveLabelEl
+  }
+
+  function updateMeasureScreenOverlays(): void {
+    if (!THREE || !camera) return
+    const viewportW = Math.max(1, container.clientWidth)
+    const viewportH = Math.max(1, container.clientHeight)
+    const tanHalfFov = Math.tan(((camera.fov * Math.PI) / 180) * 0.5)
+
+    // 1) Mantém marcadores de snap com tamanho compacto constante em tela (~7px a ~10px de diâmetro)
+    const scaleSphereForPx = (mesh: ThreeTypes.Mesh, pxRadius: number): void => {
+      const dist = camera!.position.distanceTo(mesh.position)
+      const worldPerPx = (2 * dist * tanHalfFov) / viewportH
+      const r = Math.max(0.0012, worldPerPx * pxRadius)
+      mesh.scale.setScalar(r)
     }
 
-    const texture = new threeMod.CanvasTexture(canvas)
-    texture.needsUpdate = true
-    const mat = new threeMod.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false
-    })
-    const sprite = new threeMod.Sprite(mat)
-    const span = Math.max(3, bboxMax.x - bboxMin.x, bboxMax.y - bboxMin.y, bboxMax.z - bboxMin.z)
-    const worldH = Math.max(0.24, Math.min(0.95, span * (variant === 'area' ? 0.036 : 0.022)))
-    const aspect = canvas.width / canvas.height
-    sprite.scale.set(worldH * aspect, worldH, 1)
-    sprite.renderOrder = 33
+    for (let i = 0; i < measurePointMeshes.length; i += 1) {
+      const isCloseTarget =
+        i === 0 && measureMode === 'area' && measurePoints.length >= 3 && !measureAreaClosed
+      scaleSphereForPx(measurePointMeshes[i], isCloseTarget ? 4.8 : 3.8)
+    }
 
-    return {
-      sprite,
-      dispose: () => {
-        texture.dispose()
-        mat.dispose()
+    if (measurePreviewDot && measurePreviewDot.visible) {
+      scaleSphereForPx(measurePreviewDot, measureHoverSnapClose ? 4.8 : 3.4)
+    }
+
+    // 2) Projeta etiquetas HTML discretas (pointer-events: none) para coordenadas de tela
+    if (measureStaticLabels.length === 0 && !measureLiveLabelEl) return
+    const proj = new THREE.Vector3()
+    const positionTag = (el: HTMLDivElement, x: number, y: number, z: number, offsetY: string): void => {
+      proj.set(x, y, z).project(camera!)
+      if (proj.z < -1 || proj.z > 1) {
+        el.hidden = true
+        return
+      }
+      const sx = (proj.x * 0.5 + 0.5) * viewportW
+      const sy = (-proj.y * 0.5 + 0.5) * viewportH
+      if (sx < -120 || sx > viewportW + 120 || sy < -60 || sy > viewportH + 60) {
+        el.hidden = true
+        return
+      }
+      el.hidden = false
+      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, ${offsetY})`
+    }
+
+    for (const lbl of measureStaticLabels) {
+      positionTag(lbl.el, lbl.x, lbl.y, lbl.z, lbl.variant === 'area' ? '-50%' : '-128%')
+    }
+
+    if (measureLiveLabelEl) {
+      if (measureLiveAnchor && measurePreviewLine?.visible) {
+        positionTag(measureLiveLabelEl, measureLiveAnchor.x, measureLiveAnchor.y, measureLiveAnchor.z, '-135%')
+      } else {
+        measureLiveLabelEl.hidden = true
       }
     }
   }
@@ -792,6 +826,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         measureStaticGroup.remove(measureStaticGroup.children[0])
       }
     }
+    measurePointMeshes = []
+    clearMeasureStaticLabels()
     for (const fn of measureStaticDisposables) {
       fn()
     }
@@ -811,19 +847,23 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     measurePreviewDot = null
     measurePreviewLine = null
     measurePreviewCloseLine = null
+    measureLiveAnchor = null
+    if (measureLiveLabelEl) {
+      measureLiveLabelEl.hidden = true
+    }
   }
 
   function ensureMeasurePreviewObjects(): void {
     if (!THREE || !measurePreviewGroup) return
     if (measurePreviewDot && measurePreviewLine && measurePreviewCloseLine) return
 
-    const dotRadius = getMeasureVisualScale() * 0.92
-    const dotGeo = new THREE.SphereGeometry(dotRadius, 12, 12)
+    // Esfera unitária escalada dinamicamente em tela (~7px) em updateMeasureScreenOverlays()
+    const dotGeo = new THREE.SphereGeometry(1, 14, 14)
     const dotMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       depthTest: false,
       transparent: true,
-      opacity: 0.92
+      opacity: 0.95
     })
     measurePreviewDot = new THREE.Mesh(dotGeo, dotMat)
     measurePreviewDot.visible = false
@@ -835,7 +875,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     const lineMat = new THREE.LineBasicMaterial({
       color: 0xfde047,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.8,
       depthTest: false
     })
     measurePreviewLine = new THREE.Line(lineGeo, lineMat)
@@ -869,10 +909,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function updateMeasurePreviewVisuals(): void {
-    if (measureMode === 'off' || measureAreaClosed || !measureHoverPoint) {
+    if (measureMode === 'off' || !measureHoverPoint) {
       if (measurePreviewDot) measurePreviewDot.visible = false
       if (measurePreviewLine) measurePreviewLine.visible = false
       if (measurePreviewCloseLine) measurePreviewCloseLine.visible = false
+      measureLiveAnchor = null
+      if (measureLiveLabelEl) measureLiveLabelEl.hidden = true
       renderOnce()
       return
     }
@@ -884,18 +926,37 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     measurePreviewDot.position.set(measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
     measurePreviewDot.visible = true
 
-    if (measurePoints.length > 0) {
+    const canStretchRubberband =
+      !measureAreaClosed && !isDistanceMeasurementComplete() && measurePoints.length > 0
+
+    if (canStretchRubberband) {
       const last = measurePoints[measurePoints.length - 1]
       const posAttr = measurePreviewLine.geometry.getAttribute('position') as ThreeTypes.BufferAttribute
       posAttr.setXYZ(0, last.x, last.y, last.z)
       posAttr.setXYZ(1, measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
       posAttr.needsUpdate = true
       measurePreviewLine.visible = true
+
+      const liveDist = dist3d(last, measureHoverPoint)
+      const liveEl = ensureMeasureLiveLabel()
+      if (liveEl && liveDist >= 0.005) {
+        liveEl.textContent = `${formatMeasureNum(liveDist)} m`
+        measureLiveAnchor = {
+          x: (last.x + measureHoverPoint.x) * 0.5,
+          y: (last.y + measureHoverPoint.y) * 0.5,
+          z: (last.z + measureHoverPoint.z) * 0.5
+        }
+      } else {
+        measureLiveAnchor = null
+        if (liveEl) liveEl.hidden = true
+      }
     } else {
       measurePreviewLine.visible = false
+      measureLiveAnchor = null
+      if (measureLiveLabelEl) measureLiveLabelEl.hidden = true
     }
 
-    if (measureMode === 'area' && measurePoints.length >= 2 && !measureHoverSnapClose) {
+    if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 2 && !measureHoverSnapClose) {
       const first = measurePoints[0]
       const closeAttr = measurePreviewCloseLine.geometry.getAttribute('position') as ThreeTypes.BufferAttribute
       closeAttr.setXYZ(0, measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
@@ -917,8 +978,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       return
     }
 
-    const ptRadius = getMeasureVisualScale()
-    const sphereGeo = new threeMod.SphereGeometry(ptRadius, 14, 14)
+    // Esfera unitária escalada dinamicamente em tela (~8px) em updateMeasureScreenOverlays()
+    const sphereGeo = new threeMod.SphereGeometry(1, 14, 14)
     const sphereMat = new threeMod.MeshBasicMaterial({
       color: 0xfacc15,
       depthTest: false
@@ -933,16 +994,17 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       firstSphereMat.dispose()
     })
 
-    // 1) Esferas/pinos de snap nos pontos clicados
+    // 1) Marcadores discretos nos pontos clicados (escala proporcional à distância da câmera)
     for (let i = 0; i < measurePoints.length; i += 1) {
       const pt = measurePoints[i]
       const mesh = new threeMod.Mesh(sphereGeo, i === 0 ? firstSphereMat : sphereMat)
       mesh.position.set(pt.x, pt.y, pt.z)
       mesh.renderOrder = 31
       measureStaticGroup.add(mesh)
+      measurePointMeshes.push(mesh)
     }
 
-    // 2) Segmentos P1 → P2 → P3... em amarelo técnico (#facc15)
+    // 2) Segmentos confirmados em amarelo técnico (#facc15)
     if (measurePoints.length >= 2) {
       const linePts = measurePoints.map((p) => new threeMod.Vector3(p.x, p.y, p.z))
       if (measureMode === 'area' && measureAreaClosed && measurePoints.length >= 3) {
@@ -961,7 +1023,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         lineMat.dispose()
       })
 
-      // Rótulos de distância em cada trecho confirmado
+      // Etiquetas HTML projetadas de distância em cada trecho confirmado
       const segCount =
         measureMode === 'area' && measureAreaClosed && measurePoints.length >= 3
           ? measurePoints.length
@@ -971,22 +1033,21 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const b = measurePoints[(i + 1) % measurePoints.length]
         const segDist = dist3d(a, b)
         if (segDist < 0.005) continue
-        const label = createMeasureLabelSprite(threeMod, `${formatMeasureNum(segDist)} m`, undefined, 'segment')
-        label.sprite.position.set(
+        addProjectedMeasureLabel(
           (a.x + b.x) * 0.5,
-          (a.y + b.y) * 0.5 + ptRadius * 2.2,
-          (a.z + b.z) * 0.5
+          (a.y + b.y) * 0.5,
+          (a.z + b.z) * 0.5,
+          `${formatMeasureNum(segDist)} m`,
+          undefined,
+          'segment'
         )
-        measureStaticGroup.add(label.sprite)
-        measureStaticDisposables.push(label.dispose)
       }
     }
 
-    // 3) Polígono de Área (preenchimento semitransparente + contorno de fechamento + badge central)
+    // 3) Polígono de Área (preenchimento semitransparente + contorno de fechamento + etiqueta central)
     if (measureMode === 'area' && measurePoints.length >= 3) {
       const poly = computePlanarPolygon(measurePoints, true)
       if (poly) {
-        // Linha suave fechando Pn → P1 enquanto aberto
         if (!measureAreaClosed) {
           const dashPts = [
             new threeMod.Vector3(
@@ -1048,20 +1109,15 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           })
         }
 
-        // Badge flutuante no centróide com Área (m²) e Perímetro (m)
-        const areaBadge = createMeasureLabelSprite(
-          threeMod,
+        // Etiqueta HTML compacta no centróide com Área (m²) e Perímetro (m)
+        addProjectedMeasureLabel(
+          poly.centroid.x,
+          poly.centroid.y,
+          poly.centroid.z,
           `${formatMeasureNum(poly.areaM2)} m²`,
           `Perím. ${formatMeasureNum(poly.perimeterM)} m`,
           'area'
         )
-        areaBadge.sprite.position.set(
-          poly.centroid.x + poly.normal.x * ptRadius * 1.4,
-          poly.centroid.y + poly.normal.y * ptRadius * 1.4 + ptRadius * 1.6,
-          poly.centroid.z + poly.normal.z * ptRadius * 1.4
-        )
-        measureStaticGroup.add(areaBadge.sprite)
-        measureStaticDisposables.push(areaBadge.dispose)
       }
     }
 
@@ -1696,6 +1752,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       rafId = null
       if (!disposed && renderer && scene && camera) {
         applyMicroscopicDetailCulling()
+        updateMeasureScreenOverlays()
         renderer.render(scene, camera)
       }
     })
@@ -1807,7 +1864,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     renderer.setSize(width, height)
     renderer.localClippingEnabled = false
     renderer.domElement.className = 'bim-webgl-canvas'
-    container.replaceChildren(renderer.domElement)
+    measureLabelsOverlayEl = document.createElement('div')
+    measureLabelsOverlayEl.className = 'bim-measure-labels-layer'
+    measureLabelsOverlayEl.setAttribute('aria-hidden', 'true')
+    container.replaceChildren(renderer.domElement, measureLabelsOverlayEl)
 
     const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.05)
     scene.add(hemi)
@@ -1875,6 +1935,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
       applyMicroscopicDetailCulling()
+      updateMeasureScreenOverlays()
       renderer.render(scene, camera)
     })
     resizeObserver.observe(container)
@@ -2030,7 +2091,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   function handleDoubleClick(e: MouseEvent): void {
     if (measureMode !== 'off') {
       e.preventDefault()
-      // Remove ponto duplicado criado pelo segundo clique do duplo-clique
+      if (measureMode === 'distance') {
+        // Modo Distância usa exatamente 2 cliques (P1 → P2); ignora duplo clique
+        return
+      }
+      // Modo Área: remove ponto duplicado criado pelo segundo clique do duplo-clique e fecha o polígono
       if (measurePoints.length >= 2) {
         const a = measurePoints[measurePoints.length - 1]
         const b = measurePoints[measurePoints.length - 2]
@@ -2038,7 +2103,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           measurePoints = measurePoints.slice(0, -1)
         }
       }
-      if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3) {
+      if (!measureAreaClosed && measurePoints.length >= 3) {
         closeMeasureArea()
       } else {
         rebuildMeasureStaticVisuals()
@@ -2110,9 +2175,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   function handlePointerMove(e: PointerEvent): void {
     if (dragMode === 'none') {
-      if (measureMode !== 'off' && !measureAreaClosed && renderer && e.target === renderer.domElement) {
+      if (measureMode !== 'off' && renderer && e.target === renderer.domElement) {
         const snapClose =
           measureMode === 'area' &&
+          !measureAreaClosed &&
           measurePoints.length >= 3 &&
           isPointerNearFirstMeasurePoint(e.clientX, e.clientY)
         if (snapClose) {
@@ -2123,8 +2189,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           measureHoverPoint = raycastModelSurface(e.clientX, e.clientY)
         }
         updateMeasurePreviewVisuals()
+        const canStretch = !measureAreaClosed && !isDistanceMeasurementComplete()
         const nextLive =
-          measurePoints.length > 0 && measureHoverPoint
+          canStretch && measurePoints.length > 0 && measureHoverPoint
             ? Math.round(dist3d(measurePoints[measurePoints.length - 1], measureHoverPoint) * 100) / 100
             : null
         if (nextLive !== lastEmittedLiveSegmentM) {
@@ -2236,7 +2303,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     schedulePixelRatioRestore()
 
     if (wasOrbitClick && renderer && camera && raycaster && THREE) {
-      // 0) Modo de Medição 3D (DWG multipontos): intercepta clique sobre superfícies do modelo
+      // 0) Modo de Medição 3D (DWG: Distância 2 pts / Área multipontos): intercepta clique sobre superfícies
       if (measureMode !== 'off' && e.button === 0) {
         if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3 && isPointerNearFirstMeasurePoint(e.clientX, e.clientY)) {
           closeMeasureArea()
@@ -2244,7 +2311,16 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         }
         const hitPt = raycastModelSurface(e.clientX, e.clientY)
         if (hitPt) {
-          if (measureMode === 'area' && measureAreaClosed) {
+          if (measureMode === 'distance') {
+            // Distância: exatamente 2 cliques (P1 → P2); 3º clique inicia nova medição P1 → P2
+            if (measurePoints.length >= 2) {
+              measurePoints = [hitPt]
+            } else {
+              measurePoints = [...measurePoints, hitPt]
+            }
+            measureAreaClosed = false
+          } else if (measureAreaClosed) {
+            // Área já fechada: próximo clique inicia novo polígono
             measurePoints = [hitPt]
             measureAreaClosed = false
           } else {
@@ -2732,6 +2808,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         }
         clipPlaneHelper = null
       }
+      measureLiveLabelEl?.remove()
+      measureLiveLabelEl = null
+      measureLabelsOverlayEl?.remove()
+      measureLabelsOverlayEl = null
       renderer?.dispose()
       container.replaceChildren()
     }

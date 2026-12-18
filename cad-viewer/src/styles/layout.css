@@ -12821,6 +12821,74 @@
   color: #e2e8f0;
 }
 
+/* Camada de Etiquetas HTML Projetadas da Medição 3D (tamanho fixo e nítido em tela) */
+.bim-measure-labels-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.bim-measure-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+  pointer-events: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(6, 16, 34, 0.9);
+  border: 1px solid rgba(250, 204, 21, 0.85);
+  box-shadow: 0 3px 10px rgba(2, 8, 20, 0.55);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.bim-measure-tag[hidden] {
+  display: none !important;
+}
+
+.bim-measure-tag--segment .bim-measure-tag__main {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.bim-measure-tag--live {
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fef08a;
+  background: rgba(6, 16, 34, 0.82);
+  border-style: dashed;
+  border-color: rgba(250, 204, 21, 0.72);
+}
+
+.bim-measure-tag--area {
+  padding: 4px 8px;
+  background: rgba(6, 16, 34, 0.94);
+  border: 1.5px solid #facc15;
+}
+
+.bim-measure-tag--area .bim-measure-tag__main {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.bim-measure-tag--area .bim-measure-tag__sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
 /* Snapshot 3D na aba Apontamentos do BIM */
 .bim-ann-context--snap {
   border-left: 3px solid #facc15;
