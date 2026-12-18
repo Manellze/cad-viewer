@@ -48,6 +48,7 @@ export interface BimViewOptions {
   showBusy: (title: string, detail?: string) => void
   hideBusy: () => void
   onBackToProjects?: () => void
+  onExitFullscreen?: () => void
   onStatusMessage?: (message: string) => void
 }
 
@@ -97,6 +98,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let pendingCameraSnapshot: BimWalkCameraSnapshot | null = null
   let currentLaserActive = false
   let currentXrayActive = false
+  let activeModelNotice = ''
+  let infoToastTimer: number | null = null
   let sideTab: SideTab = 'quantities'
   let storeyFilter = ''
   let searchFilter = ''
@@ -148,6 +151,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
         >
           🚶 Passeio 1ª Pessoa
         </button>
+        <button
+          type="button"
+          class="compare-btn bim-info-icon-btn"
+          data-action="bim-show-notice"
+          hidden
+          title="Ver aviso do modelo IFC"
+          aria-label="Ver aviso do modelo IFC"
+        >
+          ℹ
+        </button>
       </div>
 
       <div class="bim-topbar__clip" role="group" aria-label="Plano de corte">
@@ -166,7 +179,6 @@ export function createBimView(options: BimViewOptions): BimViewController {
     </div>
 
     <div class="compare-error" data-role="bim-error" hidden></div>
-    <div class="bim-info-banner" data-role="bim-info" hidden></div>
 
     <div class="bim-workspace">
       <div class="bim-viewport-card">
@@ -177,6 +189,84 @@ export function createBimView(options: BimViewOptions): BimViewController {
               <p>Clique em <strong>Abrir arquivo 3D</strong> para visualizar o modelo 3D, aplicar vistas, passeio virtual em 1ª pessoa e cortes, extrair quantitativos e estruturar itens de orçamento.</p>
             </div>
           </div>
+
+          <!-- Toast discreto não-bloqueante para avisos Qto_* e ações BIM -->
+          <div class="bim-floating-toast" data-role="bim-info" role="status" aria-live="polite" hidden>
+            <span class="bim-floating-toast__icon" aria-hidden="true">ℹ</span>
+            <span class="bim-floating-toast__text" data-role="bim-info-text"></span>
+            <button type="button" class="bim-floating-toast__close" data-action="bim-dismiss-info" aria-label="Fechar aviso">×</button>
+          </div>
+
+          <!-- Toolbar Flutuante Compacta no Topo (Modo Tela Cheia 100vw x 100vh) -->
+          <div class="bim-fs-pill" data-role="bim-fs-pill" role="toolbar" aria-label="Controles rápidos 3D em Tela Cheia">
+            <button
+              type="button"
+              class="bim-fs-btn bim-fs-btn--mode"
+              data-action="bim-fs-toggle-walk"
+              aria-pressed="false"
+              disabled
+              title="Alternar entre Órbita 3D e Passeio 1ª Pessoa"
+            >
+              🚶 1ª Pessoa
+            </button>
+
+            <span class="bim-fs-sep" aria-hidden="true"></span>
+
+            <div class="bim-fs-dropdown" data-role="bim-fs-views-wrap">
+              <button type="button" class="bim-fs-btn" data-action="bim-fs-views-trigger" aria-expanded="false">
+                Vistas ▾
+              </button>
+              <div class="bim-fs-popover bim-fs-popover--views" data-role="bim-fs-views-menu" hidden>
+                <button type="button" class="bim-fs-menu-item" data-bim-view="perspective">Perspectiva</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-view="top">Topo</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-view="front">Frontal</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-view="side">Lateral</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-view="fit">Enquadrar</button>
+              </div>
+            </div>
+
+            <div class="bim-fs-dropdown" data-role="bim-fs-clip-wrap">
+              <button type="button" class="bim-fs-btn" data-action="bim-fs-clip-trigger" aria-expanded="false">
+                ✂ Corte
+              </button>
+              <div class="bim-fs-popover bim-fs-popover--clip" data-role="bim-fs-clip-menu" hidden>
+                <label class="bim-fs-clip-check">
+                  <input type="checkbox" data-role="fs-clip-enabled" />
+                  <span>Ativar plano de corte</span>
+                </label>
+                <select class="bim-fs-select" data-role="fs-clip-axis" aria-label="Eixo de corte">
+                  <option value="y" selected>Eixo Y (Planta)</option>
+                  <option value="x">Eixo X (Corte X)</option>
+                  <option value="z">Eixo Z (Corte Z)</option>
+                </select>
+                <input type="range" min="0" max="100" value="65" class="bim-clip-slider bim-fs-slider" data-role="fs-clip-pos" aria-label="Posição do corte" />
+                <button type="button" class="bim-fs-btn bim-fs-btn--full" data-action="fs-clip-invert">Inverter direção</button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="bim-fs-btn bim-fs-btn--info"
+              data-action="bim-fs-info-btn"
+              hidden
+              title="Exibir aviso do modelo IFC"
+              aria-label="Aviso do modelo IFC"
+            >
+              ℹ
+            </button>
+
+            <span class="bim-fs-sep" aria-hidden="true"></span>
+
+            <button
+              type="button"
+              class="bim-fs-btn bim-fs-btn--exit"
+              data-action="bim-fs-exit"
+              title="Sair da Tela Cheia (Esc)"
+            >
+              🗗 Sair da Tela Cheia
+            </button>
+          </div>
+
           <div class="bim-laser-reticle" data-role="bim-laser-reticle" hidden aria-hidden="true">
             <div class="bim-laser-reticle__cross">
               <span class="bim-laser-reticle__h"></span>
@@ -185,47 +275,55 @@ export function createBimView(options: BimViewOptions): BimViewController {
             </div>
             <div class="bim-laser-reticle__readout" data-role="bim-laser-readout">—</div>
           </div>
+
+          <!-- HUD Compacto Único do Passeio 1ª Pessoa (centralizado no rodapé) -->
           <div class="bim-walk-hud" data-role="bim-walk-hud" hidden>
             <div class="bim-walk-hud__top">
-              <span class="bim-walk-hud__badge" data-role="bim-walk-badge">🚶 PASSEIO 1ª PESSOA • 1,70 m</span>
-              <span class="bim-walk-hud__elev" data-role="bim-walk-elev">Cota: +1,70 m</span>
+              <span class="bim-walk-hud__elev" data-role="bim-walk-elev" title="Elevação atual em relação à base do modelo">Cota: +1,70 m</span>
 
               <div class="bim-eye-group" role="group" aria-label="Altura de visão">
-                <button type="button" class="bim-hud-btn is-active" data-eye-height="1.7" title="Altura padrão em pé (tecla 1)">1,70 m</button>
-                <button type="button" class="bim-hud-btn" data-eye-height="1.15" title="Acessibilidade / Cadeirante NBR 9050 (tecla 2)">1,15 m</button>
-                <button type="button" class="bim-hud-btn" data-eye-height="0.85" title="Inspeção baixa / Agachado (tecla C ou 3)">0,85 m (C)</button>
+                <button type="button" class="bim-hud-btn is-active" data-eye-height="1.7" title="Em pé / Padrão (tecla 1)">1,70</button>
+                <button type="button" class="bim-hud-btn" data-eye-height="1.15" title="Cadeirante / NBR 9050 (tecla 2)">1,15</button>
+                <button type="button" class="bim-hud-btn" data-eye-height="0.85" title="Inspeção baixa / Agachado (tecla C ou 3)">0,85</button>
               </div>
 
-              <button type="button" class="bim-hud-btn" data-action="bim-toggle-laser" aria-pressed="false" title="Trena Laser Central — mede distância do centro da câmera (tecla M)">
+              <button type="button" class="bim-hud-btn" data-action="bim-toggle-laser" aria-pressed="false" title="Trena Laser Central (tecla M)">
                 🎯 Trena (M)
               </button>
 
-              <button type="button" class="bim-hud-btn" data-action="bim-toggle-xray" aria-pressed="false" title="Modo Raio-X — reduz opacidade de paredes/estruturas para ver tubulações (tecla X)">
+              <button type="button" class="bim-hud-btn" data-action="bim-toggle-xray" aria-pressed="false" title="Modo Raio-X — reduz opacidade de paredes/estruturas (tecla X)">
                 👁 Raio-X (X)
               </button>
 
               <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z) e ângulo atual para registrar apontamento 3D">
-                📍 Apontamento Aqui
+                📍 Apontamento
               </button>
 
-              <label class="bim-walk-hud__noclip" title="Desativa colisão com paredes e gravidade para inspecionar shafts e entreforros">
+              <label class="bim-walk-hud__noclip" title="Atravessar Paredes (Noclip) — desativa colisão e gravidade">
                 <input type="checkbox" data-role="bim-noclip" />
-                <span>Atravessar Paredes (Noclip)</span>
+                <span>Noclip</span>
               </label>
 
+              <div class="bim-shortcuts-wrap" data-role="bim-shortcuts-wrap">
+                <button type="button" class="bim-hud-btn bim-hud-btn--help" data-action="bim-walk-shortcuts" aria-expanded="false" title="Ver comandos do Passeio 1ª Pessoa">
+                  ? Atalhos
+                </button>
+                <div class="bim-shortcuts-popover" data-role="bim-shortcuts-popover" role="tooltip">
+                  <div><strong>WASD / Setas</strong> Andar</div>
+                  <div><strong>Shift</strong> Correr</div>
+                  <div><strong>Q / E</strong> Subir / Descer</div>
+                  <div><strong>Arrastar</strong> Olhar ao redor</div>
+                  <div><strong>1 / 2 / C</strong> Alturas (1,70 / 1,15 / 0,85 m)</div>
+                  <div><strong>M</strong> Trena Laser</div>
+                  <div><strong>X</strong> Raio-X</div>
+                  <div><strong>2× Clique piso</strong> Teleportar</div>
+                  <div><strong>Esc</strong> Voltar para Órbita 3D</div>
+                </div>
+              </div>
+
               <button type="button" class="bim-walk-hud__exit" data-action="bim-exit-walk" title="Voltar para modo Órbita 3D (Esc)">
-                Órbita 3D
+                Órbita
               </button>
-            </div>
-            <div class="bim-walk-hud__hints">
-              <span><strong>WASD / Setas</strong> Andar</span>
-              <span><strong>Shift</strong> Correr</span>
-              <span><strong>Q / E</strong> Subir/Descer</span>
-              <span><strong>1 / 2 / C</strong> Alturas (1,70 / 1,15 / 0,85 m)</span>
-              <span><strong>M</strong> Trena Laser</span>
-              <span><strong>X</strong> Raio-X</span>
-              <span><strong>2× Clique piso</strong> Teleportar</span>
-              <span><strong>Esc</strong> Sair</span>
             </div>
           </div>
         </div>
@@ -254,6 +352,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const fileMetaEl = root.querySelector<HTMLSpanElement>('[data-role="ifc-file-meta"]')!
   const errorEl = root.querySelector<HTMLDivElement>('[data-role="bim-error"]')!
   const infoEl = root.querySelector<HTMLDivElement>('[data-role="bim-info"]')!
+  const infoTextEl = root.querySelector<HTMLSpanElement>('[data-role="bim-info-text"]')!
+  const dismissInfoBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-dismiss-info"]')!
+  const topInfoIconBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-show-notice"]')!
   const host3d = root.querySelector<HTMLDivElement>('[data-role="bim-3d-host"]')!
   const selectionTextEl = root.querySelector<HTMLSpanElement>('[data-role="bim-selection-text"]')!
   const showAllBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-show-all"]')!
@@ -264,7 +365,6 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const clipInvertBtn = root.querySelector<HTMLButtonElement>('[data-action="clip-invert"]')!
   const walkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-walk"]')!
   const walkHudEl = root.querySelector<HTMLDivElement>('[data-role="bim-walk-hud"]')!
-  const walkBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-badge"]')!
   const walkElevEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-elev"]')!
   const walkNoclipEl = root.querySelector<HTMLInputElement>('[data-role="bim-noclip"]')!
   const walkExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-exit-walk"]')!
@@ -274,15 +374,68 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const laserReticleEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-reticle"]')!
   const laserReadoutEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-readout"]')!
   const eyeHeightBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-eye-height]'))
+  const shortcutsWrapEl = root.querySelector<HTMLDivElement>('[data-role="bim-shortcuts-wrap"]')!
+  const shortcutsBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-walk-shortcuts"]')!
+
+  // Controles da Toolbar Flutuante de Tela Cheia
+  const fsWalkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-walk"]')!
+  const fsViewsTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-views-trigger"]')!
+  const fsViewsMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-views-menu"]')!
+  const fsClipTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-clip-trigger"]')!
+  const fsClipMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-clip-menu"]')!
+  const fsClipEnabledEl = root.querySelector<HTMLInputElement>('[data-role="fs-clip-enabled"]')!
+  const fsClipAxisEl = root.querySelector<HTMLSelectElement>('[data-role="fs-clip-axis"]')!
+  const fsClipPosEl = root.querySelector<HTMLInputElement>('[data-role="fs-clip-pos"]')!
+  const fsClipInvertBtn = root.querySelector<HTMLButtonElement>('[data-action="fs-clip-invert"]')!
+  const fsInfoBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-info-btn"]')!
+  const fsExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-exit"]')!
 
   const setError = (msg: string): void => {
     errorEl.hidden = !msg
     errorEl.textContent = msg
   }
 
-  const setInfo = (msg: string): void => {
-    infoEl.hidden = !msg
-    infoEl.textContent = msg
+  const hideInfoToast = (): void => {
+    if (infoToastTimer !== null) {
+      window.clearTimeout(infoToastTimer)
+      infoToastTimer = null
+    }
+    infoEl.hidden = true
+  }
+
+  const setInfo = (msg: string, optionsInfo?: { persistentHint?: boolean; durationMs?: number }): void => {
+    if (infoToastTimer !== null) {
+      window.clearTimeout(infoToastTimer)
+      infoToastTimer = null
+    }
+    if (optionsInfo?.persistentHint) {
+      activeModelNotice = msg
+      const hasNotice = Boolean(msg)
+      topInfoIconBtn.hidden = !hasNotice
+      fsInfoBtn.hidden = !hasNotice
+      topInfoIconBtn.title = msg || 'Ver aviso do modelo IFC'
+      fsInfoBtn.title = msg || 'Aviso do modelo IFC'
+    }
+    if (!msg) {
+      infoEl.hidden = true
+      infoTextEl.textContent = ''
+      return
+    }
+    infoTextEl.textContent = msg
+    infoEl.hidden = false
+    infoToastTimer = window.setTimeout(() => {
+      infoToastTimer = null
+      infoEl.hidden = true
+    }, optionsInfo?.durationMs ?? 6500)
+  }
+
+  const closeFsPopovers = (): void => {
+    fsViewsMenuEl.hidden = true
+    fsViewsTriggerBtn.setAttribute('aria-expanded', 'false')
+    fsClipMenuEl.hidden = true
+    fsClipTriggerBtn.setAttribute('aria-expanded', 'false')
+    shortcutsWrapEl.classList.remove('is-open')
+    shortcutsBtn.setAttribute('aria-expanded', 'false')
   }
 
   const bimViewer: BimViewerController = createBimViewer({
@@ -295,17 +448,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
       walkToggleBtn.classList.toggle('is-active', isWalk)
       walkToggleBtn.setAttribute('aria-pressed', String(isWalk))
       walkToggleBtn.textContent = isWalk ? '🔄 Órbita 3D' : '🚶 Passeio 1ª Pessoa'
+      fsWalkToggleBtn.classList.toggle('is-active', isWalk)
+      fsWalkToggleBtn.setAttribute('aria-pressed', String(isWalk))
+      fsWalkToggleBtn.textContent = isWalk ? '🔄 Órbita 3D' : '🚶 1ª Pessoa'
       walkHudEl.hidden = !isWalk
       walkNoclipEl.checked = status.noclip
-
-      const eyeStr = status.eyeHeightM.toFixed(2).replace('.', ',')
-      const eyeLabel =
-        status.eyeHeightM === 1.15
-          ? 'NBR 9050'
-          : status.eyeHeightM === 0.85
-            ? 'Inspeção baixa'
-            : 'Padrão'
-      walkBadgeEl.textContent = `🚶 PASSEIO 1ª PESSOA • ${eyeStr} m (${eyeLabel})`
 
       const sign = status.elevationM >= 0 ? '+' : ''
       walkElevEl.textContent = `Cota: ${sign}${status.elevationM.toFixed(2).replace('.', ',')} m`
@@ -1100,6 +1247,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
       budgetMode = ''
       showAllBtn.hidden = true
       walkToggleBtn.disabled = false
+      fsWalkToggleBtn.disabled = false
       bimViewer.setNavigationMode('orbit')
 
       fileMetaEl.textContent = revisionContext
@@ -1114,7 +1262,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
       if (parsed.usedFallbackBoxes) {
         warnings.push('Geometria BREP explícita ausente no arquivo; exibida representação volumétrica esquemática dos elementos IFC.')
       }
-      setInfo(warnings.join(' '))
+      setInfo(warnings.join(' '), { persistentHint: true, durationMs: 6500 })
 
       renderSidePanel()
       if (revisionContext) {
@@ -1145,19 +1293,71 @@ export function createBimView(options: BimViewOptions): BimViewController {
     btn.addEventListener('click', () => {
       const preset = btn.dataset.bimView as BimViewPreset
       bimViewer.setViewPreset(preset)
+      closeFsPopovers()
     })
   })
 
-  walkToggleBtn.addEventListener('click', () => {
+  const toggleWalkNavigation = (): void => {
     if (!model) return
     const nextMode = bimViewer.getNavigationMode() === 'walk' ? 'orbit' : 'walk'
     bimViewer.setNavigationMode(nextMode)
+    closeFsPopovers()
     onStatusMessage?.(
       nextMode === 'walk'
         ? 'Passeio Virtual (1ª Pessoa — 1,70 m) ativado. Use WASD/Setas para andar e arraste para olhar.'
         : 'Modo Órbita 3D restaurado.'
     )
+  }
+
+  walkToggleBtn.addEventListener('click', toggleWalkNavigation)
+  fsWalkToggleBtn.addEventListener('click', toggleWalkNavigation)
+
+  fsViewsTriggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const willOpen = fsViewsMenuEl.hidden
+    closeFsPopovers()
+    fsViewsMenuEl.hidden = !willOpen
+    fsViewsTriggerBtn.setAttribute('aria-expanded', String(willOpen))
   })
+
+  fsClipTriggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const willOpen = fsClipMenuEl.hidden
+    closeFsPopovers()
+    fsClipMenuEl.hidden = !willOpen
+    fsClipTriggerBtn.setAttribute('aria-expanded', String(willOpen))
+  })
+
+  fsExitBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    options.onExitFullscreen?.()
+  })
+
+  dismissInfoBtn.addEventListener('click', hideInfoToast)
+
+  const reopenModelNotice = (): void => {
+    if (activeModelNotice) {
+      setInfo(activeModelNotice, { durationMs: 7000 })
+    }
+  }
+  topInfoIconBtn.addEventListener('click', reopenModelNotice)
+  fsInfoBtn.addEventListener('click', reopenModelNotice)
+
+  shortcutsBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const willOpen = !shortcutsWrapEl.classList.contains('is-open')
+    closeFsPopovers()
+    shortcutsWrapEl.classList.toggle('is-open', willOpen)
+    shortcutsBtn.setAttribute('aria-expanded', String(willOpen))
+  })
+
+  const handleGlobalDocClick = (e: MouseEvent): void => {
+    const targetEl = e.target instanceof HTMLElement ? e.target : null
+    if (!targetEl?.closest('.bim-fs-dropdown') && !targetEl?.closest('.bim-shortcuts-wrap')) {
+      closeFsPopovers()
+    }
+  }
+  document.addEventListener('click', handleGlobalDocClick)
 
   walkExitBtn.addEventListener('click', () => {
     bimViewer.setNavigationMode('orbit')
@@ -1216,12 +1416,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
     const eyeStr = snap.eyeHeightM.toFixed(2).replace('.', ',')
     annotationDraftPrefill = `[Passeio 3D • X: ${snap.x.toFixed(2)} · Y: ${snap.y.toFixed(2)} · Z: ${snap.z.toFixed(2)} • Visão: ${eyeStr} m] `
     sideTab = 'annotations'
+    // Sai da tela cheia automaticamente para exibir o painel lateral de Apontamentos preenchido
+    options.onExitFullscreen?.()
     renderSidePanel()
-    const input = sideContentEl.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-body"]')
-    if (input) {
-      input.focus()
-      input.setSelectionRange(input.value.length, input.value.length)
-    }
+    window.requestAnimationFrame(() => {
+      const input = sideContentEl.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-body"]')
+      if (input) {
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      }
+    })
     if (!activeRevision) {
       setInfo(
         'Snapshot 3D capturado localmente. Para persistir apontamentos na obra, abra uma revisão BIM vinculada.'
@@ -1233,23 +1437,52 @@ export function createBimView(options: BimViewOptions): BimViewController {
     }
   })
 
+  const applyClipUiState = (next: ClipPlaneState): void => {
+    clipState = next
+    clipEnabledEl.checked = next.enabled
+    clipAxisEl.value = next.axis
+    clipPosEl.value = String(Math.round(next.positionRatio * 100))
+    clipInvertBtn.classList.toggle('is-active', next.inverted)
+
+    fsClipEnabledEl.checked = next.enabled
+    fsClipAxisEl.value = next.axis
+    fsClipPosEl.value = String(Math.round(next.positionRatio * 100))
+    fsClipInvertBtn.classList.toggle('is-active', next.inverted)
+    fsClipTriggerBtn.classList.toggle('is-active', next.enabled)
+
+    bimViewer.setClipState(clipState)
+  }
+
   const syncClip = (): void => {
-    clipState = {
+    applyClipUiState({
       enabled: clipEnabledEl.checked,
       axis: clipAxisEl.value as ClipAxis,
       positionRatio: Number(clipPosEl.value) / 100,
       inverted: clipState.inverted
-    }
-    bimViewer.setClipState(clipState)
+    })
+  }
+
+  const syncFsClip = (): void => {
+    applyClipUiState({
+      enabled: fsClipEnabledEl.checked,
+      axis: fsClipAxisEl.value as ClipAxis,
+      positionRatio: Number(fsClipPosEl.value) / 100,
+      inverted: clipState.inverted
+    })
   }
 
   clipEnabledEl.addEventListener('change', syncClip)
   clipAxisEl.addEventListener('change', syncClip)
   clipPosEl.addEventListener('input', syncClip)
   clipInvertBtn.addEventListener('click', () => {
-    clipState = { ...clipState, inverted: !clipState.inverted }
-    clipInvertBtn.classList.toggle('is-active', clipState.inverted)
-    bimViewer.setClipState(clipState)
+    applyClipUiState({ ...clipState, inverted: !clipState.inverted })
+  })
+
+  fsClipEnabledEl.addEventListener('change', syncFsClip)
+  fsClipAxisEl.addEventListener('change', syncFsClip)
+  fsClipPosEl.addEventListener('input', syncFsClip)
+  fsClipInvertBtn.addEventListener('click', () => {
+    applyClipUiState({ ...clipState, inverted: !clipState.inverted })
   })
 
   showAllBtn.addEventListener('click', () => {
@@ -1300,6 +1533,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
       bimViewer.setViewPreset('fit')
     },
     dispose: () => {
+      hideInfoToast()
+      document.removeEventListener('click', handleGlobalDocClick)
       bimViewer.dispose()
       container.innerHTML = ''
     }

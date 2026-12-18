@@ -268,6 +268,7 @@ export function createAppShell(
     }
     topbar.element.hidden = false
     statusbar.element.hidden = false
+    root.classList.toggle('is-bim-active', view === 'bim')
     const isViewer = view === 'viewer'
     toolHeader.hidden = !isViewer
     workspace.hidden = !isViewer
@@ -385,6 +386,14 @@ export function createAppShell(
     },
     hideBusy: () => {
       viewport.busyOverlay.hide()
+    },
+    onExitFullscreen: () => {
+      if (isFullscreenActive) {
+        void exitFullscreen()
+      }
+    },
+    onViewChanged: (view) => {
+      root.classList.toggle('is-bim-active', view === 'bim')
     }
   })
 

@@ -10530,14 +10530,15 @@
    ETAPA 12 — VISUALIZADOR CAD / PDF (AC CAD VIEWER • BLUEPRINT DARK — PARTE 1)
    ============================================================================ */
 
-/* 1. Topbar do Visualizador (sem navegação duplicada de módulos) */
+/* 1. Topbar do Visualizador (sem navegação duplicada de módulos e sem sobreposição) */
 .topbar.topbar--viewer {
-  height: 50px;
+  height: auto;
   min-height: 50px;
-  padding: 0 14px;
+  padding: 6px 14px;
   background: rgba(7, 18, 36, 0.92);
   border-bottom: 1px solid var(--border-subtle);
-  gap: 10px;
+  gap: 8px 12px;
+  flex-wrap: wrap;
 }
 
 .topbar.topbar--viewer .app-view-nav,
@@ -10547,6 +10548,20 @@
 
 .topbar.topbar--viewer .topbar__left {
   gap: 8px;
+  flex: 0 0 auto;
+}
+
+.topbar.topbar--viewer .topbar__right {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.topbar.topbar--viewer .topbar-user {
+  flex-shrink: 0;
+  margin-left: 4px;
 }
 
 .topbar.topbar--viewer .brand {
@@ -12177,20 +12192,21 @@
 
 .bim-walk-hud {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  z-index: 15;
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
-  background: rgba(7, 18, 36, 0.92);
-  border: 1px solid rgba(250, 204, 21, 0.45);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 12px 30px rgba(2, 8, 20, 0.6);
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14px;
+  z-index: 16;
+  max-width: calc(100% - 24px);
+  width: fit-content;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(7, 18, 36, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 12px 30px rgba(2, 8, 20, 0.62);
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
   color: #f8fafc;
 }
 
@@ -12202,15 +12218,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-}
-
-.bim-walk-hud__badge {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--accent-yellow);
+  justify-content: center;
+  gap: 6px;
 }
 
 .bim-walk-hud__elev {
@@ -12222,35 +12231,39 @@
   background: rgba(29, 99, 200, 0.28);
   border: 1px solid rgba(147, 197, 253, 0.28);
   color: #dbeafe;
+  white-space: nowrap;
 }
 
 .bim-walk-hud__noclip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: #b6c8e0;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #cbd5e1;
   cursor: pointer;
-  margin-left: auto;
+  padding: 0 4px;
+  white-space: nowrap;
 }
 
 .bim-walk-hud__noclip input[type='checkbox'] {
   accent-color: var(--accent-yellow);
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   cursor: pointer;
 }
 
 .bim-walk-hud__exit {
-  height: 24px;
+  height: 25px;
   padding: 0 9px;
   border-radius: var(--radius-sm);
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.06);
   color: #f8fafc;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .bim-walk-hud__exit:hover {
@@ -12258,20 +12271,310 @@
   background: rgba(29, 99, 200, 0.28);
 }
 
-.bim-walk-hud__hints {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 11px;
-  color: #93c5fd;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-top: 5px;
+/* Popover ? Atalhos no dock inferior */
+.bim-shortcuts-wrap {
+  position: relative;
+  display: inline-flex;
 }
 
-.bim-walk-hud__hints strong {
+.bim-hud-btn--help {
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, 0.24);
+}
+
+.bim-shortcuts-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: 248px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 18, 36, 0.96);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 14px 34px rgba(2, 8, 20, 0.7);
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: #b6c8e0;
+  z-index: 30;
+}
+
+.bim-shortcuts-wrap:hover .bim-shortcuts-popover,
+.bim-shortcuts-wrap.is-open .bim-shortcuts-popover {
+  display: flex;
+}
+
+.bim-shortcuts-popover strong {
   font-family: var(--font-mono);
-  color: #f8fafc;
+  color: #fde047;
+  margin-right: 4px;
+}
+
+/* Toast flutuante discreto para avisos Qto_* (não ocupa altura fixa) */
+.bim-floating-toast {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 22;
+  max-width: 390px;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 18, 36, 0.92);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  border-left: 3px solid var(--accent-yellow);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 12px 28px rgba(2, 8, 20, 0.58);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #e2e8f0;
+}
+
+.bim-floating-toast[hidden] {
+  display: none !important;
+}
+
+.bim-floating-toast__icon {
+  color: var(--accent-yellow);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.bim-floating-toast__text {
+  flex: 1 1 auto;
+}
+
+.bim-floating-toast__close {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.bim-floating-toast__close:hover {
+  color: #ffffff;
+}
+
+.bim-info-icon-btn {
+  min-width: 28px;
+  padding: 0 8px !important;
+  color: var(--accent-yellow) !important;
+  border-color: rgba(250, 204, 21, 0.4) !important;
+}
+
+/* Toolbar Flutuante Compacta no Topo (apenas no Modo Tela Cheia BIM) */
+.bim-fs-pill {
+  display: none;
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(7, 18, 36, 0.84);
+  border: 1px solid rgba(147, 197, 253, 0.26);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 14px 36px rgba(2, 8, 20, 0.62);
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+}
+
+.bim-fs-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.25);
+  flex-shrink: 0;
+}
+
+.bim-fs-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
   font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.bim-fs-btn:hover:not(:disabled) {
+  background: rgba(29, 99, 200, 0.34);
+  border-color: rgba(147, 197, 253, 0.45);
+  color: #ffffff;
+}
+
+.bim-fs-btn.is-active {
+  background: rgba(29, 99, 200, 0.38);
+  border-color: rgba(250, 204, 21, 0.72);
+  color: #fef08a;
+}
+
+.bim-fs-btn--info {
+  padding: 0 9px;
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.bim-fs-btn--exit {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: #facc15;
+  color: #fde047;
+}
+
+.bim-fs-btn--exit:hover {
+  background: #facc15;
+  border-color: #facc15;
+  color: #06101e;
+}
+
+.bim-fs-btn--full {
+  width: 100%;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border-color: rgba(147, 197, 253, 0.25);
+}
+
+.bim-fs-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+
+.bim-fs-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 18, 36, 0.96);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 18px 42px rgba(2, 8, 20, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 30;
+}
+
+.bim-fs-popover[hidden] {
+  display: none !important;
+}
+
+.bim-fs-popover--views {
+  min-width: 142px;
+}
+
+.bim-fs-popover--clip {
+  min-width: 220px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.bim-fs-menu-item {
+  height: 29px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #dbeafe;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bim-fs-menu-item:hover {
+  background: rgba(29, 99, 200, 0.32);
+  color: #ffffff;
+}
+
+.bim-fs-clip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.bim-fs-clip-check input {
+  accent-color: #facc15;
+}
+
+.bim-fs-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  background: rgba(5, 13, 26, 0.9);
+  color: #f8fafc;
+  font-size: 11.5px;
+}
+
+.bim-fs-slider {
+  width: 100%;
+}
+
+/* ============================================================================
+   MODO TELA CHEIA BIM 3D — 100vw × 100vh LIMPO (OCULTA BARRAS DO SISTEMA)
+   ============================================================================ */
+.app-shell.is-fullscreen-mode.is-bim-active .topbar,
+.app-shell.is-fullscreen-mode.is-bim-active .tool-mode-bar,
+.app-shell.is-fullscreen-mode.is-bim-active .p2-header,
+.app-shell.is-fullscreen-mode.is-bim-active .statusbar,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-topbar,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-selection-bar,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-sidepanel {
+  display: none !important;
+}
+
+.app-shell.is-fullscreen-mode.is-bim-active .p2-workspace,
+.app-shell.is-fullscreen-mode.is-bim-active .p2-content,
+.app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-view,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-workspace,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-card,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-stage,
+.app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-host {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  min-height: 100vh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+.app-shell.is-fullscreen-mode.is-bim-active .bim-fs-pill {
+  display: inline-flex;
+}
+
+.app-shell.is-fullscreen-mode.is-bim-active .bim-floating-toast {
+  top: 62px;
 }
 
 .bim-eye-group {

@@ -48,6 +48,8 @@ export interface Phase2WorkspaceOptions {
   onOpenAnnotationTarget?: (target: AnnotationFocusTarget) => void
   onPendingCountChange?: (count: number) => void
   onRequestLogin: () => void
+  onExitFullscreen?: () => void
+  onViewChanged?: (view: AppViewMode) => void
   onStatusMessage?: (message: string) => void
   showBusy?: (title: string, detail?: string) => void
   hideBusy?: () => void
@@ -256,6 +258,7 @@ export function createPhase2Workspace(
       }
       options.onNavigateView?.('projects')
     },
+    onExitFullscreen: options.onExitFullscreen,
     onStatusMessage: options.onStatusMessage
   })
 
@@ -541,6 +544,7 @@ export function createPhase2Workspace(
     setAuthenticated,
     openIfcFileInBim: async (file: File, revisionContext?: ActiveRevisionContext | null) => {
       await setView('bim')
+      options.onViewChanged?.('bim')
       await bimView.loadIfcFile(file, revisionContext ?? null)
     },
     applyBimCameraSnapshot: (layerName) => bimView.applyCameraSnapshotFromLayerName(layerName),
