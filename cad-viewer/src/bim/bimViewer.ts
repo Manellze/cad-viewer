@@ -16,6 +16,24 @@ export type BimViewPreset = 'perspective' | 'top' | 'front' | 'side' | 'fit'
 export type ClipAxis = 'x' | 'y' | 'z'
 export type BimNavigationMode = 'orbit' | 'walk'
 export type BimEyeHeightPreset = 1.7 | 1.15 | 0.85
+export type BimMeasureMode = 'off' | 'distance' | 'area'
+
+export interface BimMeasurePoint {
+  x: number
+  y: number
+  z: number
+}
+
+export interface BimMeasureState {
+  mode: BimMeasureMode
+  points: BimMeasurePoint[]
+  segmentLengthsM: number[]
+  totalDistanceM: number
+  liveSegmentM: number | null
+  areaClosed: boolean
+  areaM2: number | null
+  perimeterM: number | null
+}
 
 export interface BimWalkCameraSnapshot {
   x: number
@@ -27,7 +45,6 @@ export interface BimWalkCameraSnapshot {
   hitX?: number | null
   hitY?: number | null
   hitZ?: number | null
-  laserDistanceM?: number | null
 }
 
 export interface BimAnnotationPin {
@@ -44,9 +61,6 @@ export interface BimWalkStatus {
   elevationM: number
   eyeHeightM: BimEyeHeightPreset
   noclip: boolean
-  laserActive: boolean
-  laserDistanceM: number | null
-  laserHitExpressID: number | null
   xrayActive: boolean
 }
 
@@ -143,6 +157,7 @@ export interface BimViewerOptions {
     estimated?: BimElementEstimatedMetrics | null
   ) => void
   onWalkStatusChange?: (status: BimWalkStatus) => void
+  onMeasureChange?: (state: BimMeasureState) => void
   onPinClicked?: (pinId: string, screenPos: { clientX: number; clientY: number }) => void
   onAnnotateHereShortcut?: () => void
 }
@@ -162,8 +177,12 @@ export interface BimViewerController {
   setNavigationMode: (mode: BimNavigationMode) => void
   getNavigationMode: () => BimNavigationMode
   setEyeHeight: (preset: BimEyeHeightPreset) => void
-  setLaserMeasure: (enabled: boolean) => void
   setXrayMode: (enabled: boolean) => void
+  setMeasureMode: (mode: BimMeasureMode) => void
+  getMeasureMode: () => BimMeasureMode
+  undoMeasurePoint: () => void
+  closeMeasureArea: () => boolean
+  clearMeasurement: () => void
   getWalkCameraSnapshot: () => BimWalkCameraSnapshot
   applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot, animate?: boolean) => void
   setAnnotationPins: (pins: BimAnnotationPin[]) => void
@@ -326,7 +345,14 @@ function mergeIfcGeometryParts(
 }
 
 export function createBimViewer(options: BimViewerOptions): BimViewerController {
-  const { container, onElementSelected, onWalkStatusChange, onPinClicked, onAnnotateHereShortcut } = options
+  const {
+    container,
+    onElementSelected,
+    onWalkStatusChange,
+    onMeasureChange,
+    onPinClicked,
+    onAnnotateHereShortcut
+  } = options
 
   const HUMAN_EYE_HEIGHT_M = 1.7
   const ORBIT_FOV = 45
@@ -340,6 +366,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let modelGroup: ThreeTypes.Group | null = null
   let batchedGroup: ThreeTypes.Group | null = null
   let pinsGroup: ThreeTypes.Group | null = null
+  let measureGroup: ThreeTypes.Group | null = null
+  let measureStaticGroup: ThreeTypes.Group | null = null
+  let measurePreviewGroup: ThreeTypes.Group | null = null
   let gridHelper: ThreeTypes.GridHelper | null = null
   let clipPlane: ThreeTypes.Plane | null = null
   let clipPlaneHelper: ThreeTypes.Mesh | null = null
@@ -383,14 +412,24 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let noclip = false
   let targetEyeHeightM: BimEyeHeightPreset = 1.7
   let currentEyeHeightM = HUMAN_EYE_HEIGHT_M
-  let laserActive = false
-  let lastLaserDistanceM: number | null = null
-  let lastLaserHitExpressID: number | null = null
   let xrayActive = false
   let walkPos = { x: 0, y: HUMAN_EYE_HEIGHT_M, z: 4 }
   let walkYaw = 0 // rad (0 = olhando para -Z)
   let walkPitch = 0 // rad
   const pressedKeys = new Set<string>()
+
+  // Estado da Medição 3D Multipontos (estilo DWG: Distância & Área)
+  let measureMode: BimMeasureMode = 'off'
+  let measurePoints: BimMeasurePoint[] = []
+  let measureAreaClosed = false
+  let measureHoverPoint: BimMeasurePoint | null = null
+  let measureHoverSnapClose = false
+  let measurePreviewDot: ThreeTypes.Mesh | null = null
+  let measurePreviewLine: ThreeTypes.Line | null = null
+  let measurePreviewCloseLine: ThreeTypes.Line | null = null
+  let measureStaticDisposables: Array<() => void> = []
+  let measurePreviewDisposables: Array<() => void> = []
+  let lastEmittedLiveSegmentM: number | null = null
   let teleportAnim: {
     startX: number
     startY: number
@@ -426,8 +465,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     durationMs: number
   } | null = null
   let lastReportedElevation = Number.NaN
-  let lastReportedLaserDist: number | null = null
-  let lastReportedLaserId: number | null = null
 
   // Estado de interação do mouse (orbit / pan / walk-look / click)
   let dragMode: 'none' | 'orbit' | 'pan' | 'walk-look' = 'none'
@@ -440,21 +477,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   function emitWalkStatus(force = false): void {
     const elevationM = Math.round((walkPos.y - bboxMin.y) * 100) / 100
     const elevChanged = Number.isNaN(lastReportedElevation) || Math.abs(elevationM - lastReportedElevation) >= 0.01
-    const laserChanged =
-      lastLaserDistanceM !== lastReportedLaserDist ||
-      lastLaserHitExpressID !== lastReportedLaserId
-    if (!force && !elevChanged && !laserChanged) return
+    if (!force && !elevChanged) return
     lastReportedElevation = elevationM
-    lastReportedLaserDist = lastLaserDistanceM
-    lastReportedLaserId = lastLaserHitExpressID
     onWalkStatusChange?.({
       mode: navMode,
       elevationM,
       eyeHeightM: targetEyeHeightM,
       noclip,
-      laserActive,
-      laserDistanceM: laserActive ? lastLaserDistanceM : null,
-      laserHitExpressID: laserActive ? lastLaserHitExpressID : null,
       xrayActive
     })
   }
@@ -493,20 +522,635 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     return null
   }
 
-  function updateLaserMeasurement(): void {
-    if (!laserActive || navMode !== 'walk') {
-      lastLaserDistanceM = null
-      lastLaserHitExpressID = null
+  // ── Medição 3D Multipontos (Estilo DWG: Distância & Área) ───────────────────
+
+  function dist3d(a: BimMeasurePoint, b: BimMeasurePoint): number {
+    return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+  }
+
+  function formatMeasureNum(val: number, decimals = 2): string {
+    return val.toFixed(decimals).replace('.', ',')
+  }
+
+  interface ProjectedPolygonData {
+    areaM2: number
+    perimeterM: number
+    centroid: BimMeasurePoint
+    normal: { x: number; y: number; z: number }
+    points2d: Array<{ x: number; y: number }>
+  }
+
+  function computePlanarPolygon(pts: readonly BimMeasurePoint[], includeClosingEdge: boolean): ProjectedPolygonData | null {
+    const n = pts.length
+    if (n < 3) return null
+
+    // Centróide
+    let cx = 0
+    let cy = 0
+    let cz = 0
+    for (const p of pts) {
+      cx += p.x
+      cy += p.y
+      cz += p.z
+    }
+    cx /= n
+    cy /= n
+    cz /= n
+
+    // Normal do plano via método de Newell (estável para polígonos 3D em qualquer inclinação)
+    let nx = 0
+    let ny = 0
+    let nz = 0
+    for (let i = 0; i < n; i += 1) {
+      const curr = pts[i]
+      const next = pts[(i + 1) % n]
+      nx += (curr.y - next.y) * (curr.z + next.z)
+      ny += (curr.z - next.z) * (curr.x + next.x)
+      nz += (curr.x - next.x) * (curr.y + next.y)
+    }
+
+    let nLen = Math.hypot(nx, ny, nz)
+    if (nLen < 1e-8) {
+      // Fallback via produto vetorial dos primeiros vértices não-colineares
+      const p0 = pts[0]
+      for (let i = 1; i < n - 1 && nLen < 1e-8; i += 1) {
+        const ax = pts[i].x - p0.x
+        const ay = pts[i].y - p0.y
+        const az = pts[i].z - p0.z
+        const bx = pts[i + 1].x - p0.x
+        const by = pts[i + 1].y - p0.y
+        const bz = pts[i + 1].z - p0.z
+        nx = ay * bz - az * by
+        ny = az * bx - ax * bz
+        nz = ax * by - ay * bx
+        nLen = Math.hypot(nx, ny, nz)
+      }
+    }
+    if (nLen < 1e-8) {
+      nx = 0
+      ny = 1
+      nz = 0
+      nLen = 1
+    } else {
+      nx /= nLen
+      ny /= nLen
+      nz /= nLen
+    }
+
+    // Base ortonormal (u, v) sobre o plano perpendicular a N
+    const hx = Math.abs(ny) < 0.9 ? 0 : 1
+    const hy = Math.abs(ny) < 0.9 ? 1 : 0
+    const hz = 0
+    // u = normalize(h × N)
+    let ux = hy * nz - hz * ny
+    let uy = hz * nx - hx * nz
+    let uz = hx * ny - hy * nx
+    const uLen = Math.hypot(ux, uy, uz) || 1
+    ux /= uLen
+    uy /= uLen
+    uz /= uLen
+    // v = N × u
+    const vx = ny * uz - nz * uy
+    const vy = nz * ux - nx * uz
+    const vz = nx * uy - ny * ux
+
+    const points2d = pts.map((p) => {
+      const dx = p.x - cx
+      const dy = p.y - cy
+      const dz = p.z - cz
+      return {
+        x: dx * ux + dy * uy + dz * uz,
+        y: dx * vx + dy * vy + dz * vz
+      }
+    })
+
+    // Fórmula de Shoelace para área projetada no plano
+    let twiceArea = 0
+    for (let i = 0; i < n; i += 1) {
+      const a = points2d[i]
+      const b = points2d[(i + 1) % n]
+      twiceArea += a.x * b.y - b.x * a.y
+    }
+    const areaM2 = Math.round((Math.abs(twiceArea) * 0.5) * 100) / 100
+
+    let perimeter = 0
+    for (let i = 0; i < n - 1; i += 1) {
+      perimeter += dist3d(pts[i], pts[i + 1])
+    }
+    if (includeClosingEdge) {
+      perimeter += dist3d(pts[n - 1], pts[0])
+    }
+
+    return {
+      areaM2,
+      perimeterM: Math.round(perimeter * 100) / 100,
+      centroid: { x: cx, y: cy, z: cz },
+      normal: { x: nx, y: ny, z: nz },
+      points2d
+    }
+  }
+
+  function computeMeasureStateSnapshot(): BimMeasureState {
+    const segmentLengthsM: number[] = []
+    let totalDistance = 0
+    for (let i = 0; i < measurePoints.length - 1; i += 1) {
+      const d = dist3d(measurePoints[i], measurePoints[i + 1])
+      segmentLengthsM.push(Math.round(d * 100) / 100)
+      totalDistance += d
+    }
+
+    let areaM2: number | null = null
+    let perimeterM: number | null = null
+    if (measureMode === 'area' && measurePoints.length >= 3) {
+      const poly = computePlanarPolygon(measurePoints, true)
+      if (poly) {
+        areaM2 = poly.areaM2
+        perimeterM = poly.perimeterM
+      }
+      if (measureAreaClosed) {
+        const closingDist = dist3d(measurePoints[measurePoints.length - 1], measurePoints[0])
+        segmentLengthsM.push(Math.round(closingDist * 100) / 100)
+        totalDistance += closingDist
+      }
+    }
+
+    let liveSegmentM: number | null = null
+    if (
+      measureMode !== 'off' &&
+      !measureAreaClosed &&
+      measurePoints.length > 0 &&
+      measureHoverPoint
+    ) {
+      const lastPt = measurePoints[measurePoints.length - 1]
+      liveSegmentM = Math.round(dist3d(lastPt, measureHoverPoint) * 100) / 100
+    }
+
+    return {
+      mode: measureMode,
+      points: measurePoints.map((p) => ({ ...p })),
+      segmentLengthsM,
+      totalDistanceM: Math.round(totalDistance * 100) / 100,
+      liveSegmentM,
+      areaClosed: measureAreaClosed,
+      areaM2,
+      perimeterM
+    }
+  }
+
+  function emitMeasureState(): void {
+    const snap = computeMeasureStateSnapshot()
+    lastEmittedLiveSegmentM = snap.liveSegmentM
+    onMeasureChange?.(snap)
+  }
+
+  function getMeasureVisualScale(): number {
+    const span = Math.max(
+      2,
+      bboxMax.x - bboxMin.x,
+      bboxMax.y - bboxMin.y,
+      bboxMax.z - bboxMin.z
+    )
+    return Math.max(0.035, Math.min(0.14, span * 0.0055))
+  }
+
+  function createMeasureLabelSprite(
+    threeMod: ThreeModule,
+    text: string,
+    subText?: string,
+    variant: 'segment' | 'area' = 'segment'
+  ): { sprite: ThreeTypes.Sprite; dispose: () => void } {
+    const canvas = document.createElement('canvas')
+    const hasSub = Boolean(subText)
+    canvas.width = variant === 'area' ? 360 : 220
+    canvas.height = hasSub ? 104 : 68
+    const ctx = canvas.getContext('2d')!
+
+    const pad = 6
+    const w = canvas.width - pad * 2
+    const h = canvas.height - pad * 2
+    const r = 14
+
+    ctx.beginPath()
+    ctx.moveTo(pad + r, pad)
+    ctx.lineTo(pad + w - r, pad)
+    ctx.quadraticCurveTo(pad + w, pad, pad + w, pad + r)
+    ctx.lineTo(pad + w, pad + h - r)
+    ctx.quadraticCurveTo(pad + w, pad + h, pad + w - r, pad + h)
+    ctx.lineTo(pad + r, pad + h)
+    ctx.quadraticCurveTo(pad, pad + h, pad, pad + h - r)
+    ctx.lineTo(pad, pad + r)
+    ctx.quadraticCurveTo(pad, pad, pad + r, pad)
+    ctx.closePath()
+
+    ctx.fillStyle = variant === 'area' ? 'rgba(6, 16, 34, 0.94)' : 'rgba(7, 18, 36, 0.9)'
+    ctx.fill()
+    ctx.lineWidth = variant === 'area' ? 4 : 3
+    ctx.strokeStyle = '#facc15'
+    ctx.stroke()
+
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = variant === 'area' ? '#fef08a' : '#f8fafc'
+    ctx.font = variant === 'area'
+      ? '800 32px "JetBrains Mono", Consolas, monospace'
+      : '700 28px "JetBrains Mono", Consolas, monospace'
+    ctx.fillText(text, canvas.width / 2, hasSub ? canvas.height * 0.36 : canvas.height / 2 + 1)
+
+    if (subText) {
+      ctx.fillStyle = '#93c5fd'
+      ctx.font = '600 21px "JetBrains Mono", Consolas, monospace'
+      ctx.fillText(subText, canvas.width / 2, canvas.height * 0.72)
+    }
+
+    const texture = new threeMod.CanvasTexture(canvas)
+    texture.needsUpdate = true
+    const mat = new threeMod.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    })
+    const sprite = new threeMod.Sprite(mat)
+    const span = Math.max(3, bboxMax.x - bboxMin.x, bboxMax.y - bboxMin.y, bboxMax.z - bboxMin.z)
+    const worldH = Math.max(0.24, Math.min(0.95, span * (variant === 'area' ? 0.036 : 0.022)))
+    const aspect = canvas.width / canvas.height
+    sprite.scale.set(worldH * aspect, worldH, 1)
+    sprite.renderOrder = 33
+
+    return {
+      sprite,
+      dispose: () => {
+        texture.dispose()
+        mat.dispose()
+      }
+    }
+  }
+
+  function clearMeasureStaticVisuals(): void {
+    if (measureStaticGroup) {
+      while (measureStaticGroup.children.length > 0) {
+        measureStaticGroup.remove(measureStaticGroup.children[0])
+      }
+    }
+    for (const fn of measureStaticDisposables) {
+      fn()
+    }
+    measureStaticDisposables = []
+  }
+
+  function clearMeasurePreviewVisuals(): void {
+    if (measurePreviewGroup) {
+      while (measurePreviewGroup.children.length > 0) {
+        measurePreviewGroup.remove(measurePreviewGroup.children[0])
+      }
+    }
+    for (const fn of measurePreviewDisposables) {
+      fn()
+    }
+    measurePreviewDisposables = []
+    measurePreviewDot = null
+    measurePreviewLine = null
+    measurePreviewCloseLine = null
+  }
+
+  function ensureMeasurePreviewObjects(): void {
+    if (!THREE || !measurePreviewGroup) return
+    if (measurePreviewDot && measurePreviewLine && measurePreviewCloseLine) return
+
+    const dotRadius = getMeasureVisualScale() * 0.92
+    const dotGeo = new THREE.SphereGeometry(dotRadius, 12, 12)
+    const dotMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.92
+    })
+    measurePreviewDot = new THREE.Mesh(dotGeo, dotMat)
+    measurePreviewDot.visible = false
+    measurePreviewDot.renderOrder = 32
+    measurePreviewGroup.add(measurePreviewDot)
+
+    const lineGeo = new THREE.BufferGeometry()
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.78,
+      depthTest: false
+    })
+    measurePreviewLine = new THREE.Line(lineGeo, lineMat)
+    measurePreviewLine.visible = false
+    measurePreviewLine.frustumCulled = false
+    measurePreviewLine.renderOrder = 30
+    measurePreviewGroup.add(measurePreviewLine)
+
+    const closeGeo = new THREE.BufferGeometry()
+    closeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+    const closeMat = new THREE.LineBasicMaterial({
+      color: 0x4ade80,
+      transparent: true,
+      opacity: 0.55,
+      depthTest: false
+    })
+    measurePreviewCloseLine = new THREE.Line(closeGeo, closeMat)
+    measurePreviewCloseLine.visible = false
+    measurePreviewCloseLine.frustumCulled = false
+    measurePreviewCloseLine.renderOrder = 29
+    measurePreviewGroup.add(measurePreviewCloseLine)
+
+    measurePreviewDisposables.push(() => {
+      dotGeo.dispose()
+      dotMat.dispose()
+      lineGeo.dispose()
+      lineMat.dispose()
+      closeGeo.dispose()
+      closeMat.dispose()
+    })
+  }
+
+  function updateMeasurePreviewVisuals(): void {
+    if (measureMode === 'off' || measureAreaClosed || !measureHoverPoint) {
+      if (measurePreviewDot) measurePreviewDot.visible = false
+      if (measurePreviewLine) measurePreviewLine.visible = false
+      if (measurePreviewCloseLine) measurePreviewCloseLine.visible = false
+      renderOnce()
       return
     }
-    const hit = computeCenterHit()
-    if (hit) {
-      lastLaserDistanceM = hit.distanceM
-      lastLaserHitExpressID = hit.expressID
+    ensureMeasurePreviewObjects()
+    if (!measurePreviewDot || !measurePreviewLine || !measurePreviewCloseLine) return
+
+    const hoverMat = measurePreviewDot.material as ThreeTypes.MeshBasicMaterial
+    hoverMat.color.setHex(measureHoverSnapClose ? 0x4ade80 : 0x38bdf8)
+    measurePreviewDot.position.set(measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
+    measurePreviewDot.visible = true
+
+    if (measurePoints.length > 0) {
+      const last = measurePoints[measurePoints.length - 1]
+      const posAttr = measurePreviewLine.geometry.getAttribute('position') as ThreeTypes.BufferAttribute
+      posAttr.setXYZ(0, last.x, last.y, last.z)
+      posAttr.setXYZ(1, measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
+      posAttr.needsUpdate = true
+      measurePreviewLine.visible = true
     } else {
-      lastLaserDistanceM = null
-      lastLaserHitExpressID = null
+      measurePreviewLine.visible = false
     }
+
+    if (measureMode === 'area' && measurePoints.length >= 2 && !measureHoverSnapClose) {
+      const first = measurePoints[0]
+      const closeAttr = measurePreviewCloseLine.geometry.getAttribute('position') as ThreeTypes.BufferAttribute
+      closeAttr.setXYZ(0, measureHoverPoint.x, measureHoverPoint.y, measureHoverPoint.z)
+      closeAttr.setXYZ(1, first.x, first.y, first.z)
+      closeAttr.needsUpdate = true
+      measurePreviewCloseLine.visible = true
+    } else {
+      measurePreviewCloseLine.visible = false
+    }
+
+    renderOnce()
+  }
+
+  function rebuildMeasureStaticVisuals(): void {
+    clearMeasureStaticVisuals()
+    const threeMod = THREE
+    if (!threeMod || !measureStaticGroup || measurePoints.length === 0) {
+      renderOnce()
+      return
+    }
+
+    const ptRadius = getMeasureVisualScale()
+    const sphereGeo = new threeMod.SphereGeometry(ptRadius, 14, 14)
+    const sphereMat = new threeMod.MeshBasicMaterial({
+      color: 0xfacc15,
+      depthTest: false
+    })
+    const firstSphereMat = new threeMod.MeshBasicMaterial({
+      color: measureMode === 'area' && measurePoints.length >= 3 && !measureAreaClosed ? 0x4ade80 : 0xfacc15,
+      depthTest: false
+    })
+    measureStaticDisposables.push(() => {
+      sphereGeo.dispose()
+      sphereMat.dispose()
+      firstSphereMat.dispose()
+    })
+
+    // 1) Esferas/pinos de snap nos pontos clicados
+    for (let i = 0; i < measurePoints.length; i += 1) {
+      const pt = measurePoints[i]
+      const mesh = new threeMod.Mesh(sphereGeo, i === 0 ? firstSphereMat : sphereMat)
+      mesh.position.set(pt.x, pt.y, pt.z)
+      mesh.renderOrder = 31
+      measureStaticGroup.add(mesh)
+    }
+
+    // 2) Segmentos P1 → P2 → P3... em amarelo técnico (#facc15)
+    if (measurePoints.length >= 2) {
+      const linePts = measurePoints.map((p) => new threeMod.Vector3(p.x, p.y, p.z))
+      if (measureMode === 'area' && measureAreaClosed && measurePoints.length >= 3) {
+        linePts.push(new threeMod.Vector3(measurePoints[0].x, measurePoints[0].y, measurePoints[0].z))
+      }
+      const lineGeo = new threeMod.BufferGeometry().setFromPoints(linePts)
+      const lineMat = new threeMod.LineBasicMaterial({
+        color: 0xfacc15,
+        depthTest: false
+      })
+      const line = new threeMod.Line(lineGeo, lineMat)
+      line.renderOrder = 30
+      measureStaticGroup.add(line)
+      measureStaticDisposables.push(() => {
+        lineGeo.dispose()
+        lineMat.dispose()
+      })
+
+      // Rótulos de distância em cada trecho confirmado
+      const segCount =
+        measureMode === 'area' && measureAreaClosed && measurePoints.length >= 3
+          ? measurePoints.length
+          : measurePoints.length - 1
+      for (let i = 0; i < segCount; i += 1) {
+        const a = measurePoints[i]
+        const b = measurePoints[(i + 1) % measurePoints.length]
+        const segDist = dist3d(a, b)
+        if (segDist < 0.005) continue
+        const label = createMeasureLabelSprite(threeMod, `${formatMeasureNum(segDist)} m`, undefined, 'segment')
+        label.sprite.position.set(
+          (a.x + b.x) * 0.5,
+          (a.y + b.y) * 0.5 + ptRadius * 2.2,
+          (a.z + b.z) * 0.5
+        )
+        measureStaticGroup.add(label.sprite)
+        measureStaticDisposables.push(label.dispose)
+      }
+    }
+
+    // 3) Polígono de Área (preenchimento semitransparente + contorno de fechamento + badge central)
+    if (measureMode === 'area' && measurePoints.length >= 3) {
+      const poly = computePlanarPolygon(measurePoints, true)
+      if (poly) {
+        // Linha suave fechando Pn → P1 enquanto aberto
+        if (!measureAreaClosed) {
+          const dashPts = [
+            new threeMod.Vector3(
+              measurePoints[measurePoints.length - 1].x,
+              measurePoints[measurePoints.length - 1].y,
+              measurePoints[measurePoints.length - 1].z
+            ),
+            new threeMod.Vector3(measurePoints[0].x, measurePoints[0].y, measurePoints[0].z)
+          ]
+          const closeGeo = new threeMod.BufferGeometry().setFromPoints(dashPts)
+          const closeMat = new threeMod.LineBasicMaterial({
+            color: 0xfacc15,
+            transparent: true,
+            opacity: 0.45,
+            depthTest: false
+          })
+          const closeLine = new threeMod.Line(closeGeo, closeMat)
+          closeLine.renderOrder = 29
+          measureStaticGroup.add(closeLine)
+          measureStaticDisposables.push(() => {
+            closeGeo.dispose()
+            closeMat.dispose()
+          })
+        }
+
+        // Triangulação Earcut sobre a projeção 2D no plano dos pontos (suporta polígonos côncavos)
+        const contour2d = poly.points2d.map((p) => new threeMod.Vector2(p.x, p.y))
+        const faces = threeMod.ShapeUtils.triangulateShape(contour2d, [])
+        if (faces.length > 0) {
+          const fillPositions = new Float32Array(measurePoints.length * 3)
+          for (let i = 0; i < measurePoints.length; i += 1) {
+            fillPositions[i * 3] = measurePoints[i].x
+            fillPositions[i * 3 + 1] = measurePoints[i].y
+            fillPositions[i * 3 + 2] = measurePoints[i].z
+          }
+          const fillIndices: number[] = []
+          for (const tri of faces) {
+            fillIndices.push(tri[0], tri[1], tri[2])
+          }
+          const fillGeo = new threeMod.BufferGeometry()
+          fillGeo.setAttribute('position', new threeMod.BufferAttribute(fillPositions, 3))
+          fillGeo.setIndex(fillIndices)
+          const fillMat = new threeMod.MeshBasicMaterial({
+            color: 0xfacc15,
+            transparent: true,
+            opacity: measureAreaClosed ? 0.24 : 0.14,
+            side: threeMod.DoubleSide,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2
+          })
+          const fillMesh = new threeMod.Mesh(fillGeo, fillMat)
+          fillMesh.renderOrder = 28
+          measureStaticGroup.add(fillMesh)
+          measureStaticDisposables.push(() => {
+            fillGeo.dispose()
+            fillMat.dispose()
+          })
+        }
+
+        // Badge flutuante no centróide com Área (m²) e Perímetro (m)
+        const areaBadge = createMeasureLabelSprite(
+          threeMod,
+          `${formatMeasureNum(poly.areaM2)} m²`,
+          `Perím. ${formatMeasureNum(poly.perimeterM)} m`,
+          'area'
+        )
+        areaBadge.sprite.position.set(
+          poly.centroid.x + poly.normal.x * ptRadius * 1.4,
+          poly.centroid.y + poly.normal.y * ptRadius * 1.4 + ptRadius * 1.6,
+          poly.centroid.z + poly.normal.z * ptRadius * 1.4
+        )
+        measureStaticGroup.add(areaBadge.sprite)
+        measureStaticDisposables.push(areaBadge.dispose)
+      }
+    }
+
+    measureStaticGroup.updateMatrixWorld(true)
+    renderOnce()
+  }
+
+  function clearMeasurement(): void {
+    measurePoints = []
+    measureAreaClosed = false
+    measureHoverPoint = null
+    measureHoverSnapClose = false
+    clearMeasureStaticVisuals()
+    clearMeasurePreviewVisuals()
+    emitMeasureState()
+    renderOnce()
+  }
+
+  function setMeasureMode(nextMode: BimMeasureMode): void {
+    if (measureMode === nextMode) return
+    measureMode = nextMode
+    measurePoints = []
+    measureAreaClosed = false
+    measureHoverPoint = null
+    measureHoverSnapClose = false
+    container.classList.toggle('is-measuring-3d', nextMode !== 'off')
+    clearMeasureStaticVisuals()
+    clearMeasurePreviewVisuals()
+    emitMeasureState()
+    renderOnce()
+  }
+
+  function undoMeasurePoint(): void {
+    if (measurePoints.length === 0) return
+    if (measureAreaClosed) {
+      measureAreaClosed = false
+    } else {
+      measurePoints = measurePoints.slice(0, -1)
+    }
+    rebuildMeasureStaticVisuals()
+    updateMeasurePreviewVisuals()
+    emitMeasureState()
+  }
+
+  function closeMeasureArea(): boolean {
+    if (measureMode !== 'area' || measureAreaClosed || measurePoints.length < 3) return false
+    measureAreaClosed = true
+    measureHoverPoint = null
+    measureHoverSnapClose = false
+    rebuildMeasureStaticVisuals()
+    updateMeasurePreviewVisuals()
+    emitMeasureState()
+    return true
+  }
+
+  function raycastModelSurface(clientX: number, clientY: number): BimMeasurePoint | null {
+    if (!THREE || !renderer || !camera || !raycaster || meshEntries.length === 0) return null
+    const rect = renderer.domElement.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    )
+    raycaster.setFromCamera(ndc, camera)
+    const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
+    if (visibleMeshes.length === 0) return null
+    const hits = raycaster.intersectObjects(visibleMeshes, false)
+    for (const hit of hits) {
+      if (clipState.enabled && clipPlane && clipPlane.distanceToPoint(hit.point) < -0.002) {
+        continue
+      }
+      return {
+        x: Math.round(hit.point.x * 1000) / 1000,
+        y: Math.round(hit.point.y * 1000) / 1000,
+        z: Math.round(hit.point.z * 1000) / 1000
+      }
+    }
+    return null
+  }
+
+  function isPointerNearFirstMeasurePoint(clientX: number, clientY: number): boolean {
+    if (!THREE || !renderer || !camera || measurePoints.length < 3) return false
+    const rect = renderer.domElement.getBoundingClientRect()
+    const p0 = new THREE.Vector3(measurePoints[0].x, measurePoints[0].y, measurePoints[0].z)
+    p0.project(camera)
+    if (p0.z > 1) return false
+    const sx = rect.left + (p0.x * 0.5 + 0.5) * rect.width
+    const sy = rect.top + (-p0.y * 0.5 + 0.5) * rect.height
+    return Math.hypot(clientX - sx, clientY - sy) <= 18
   }
 
   function createPinBadgeTexture(
@@ -681,17 +1325,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     ensureWalkLoop()
   }
 
-  function setLaserMeasure(enabled: boolean): void {
-    laserActive = enabled
-    if (enabled && navMode === 'walk') {
-      updateLaserMeasurement()
-    } else {
-      lastLaserDistanceM = null
-      lastLaserHitExpressID = null
-    }
-    emitWalkStatus(true)
-  }
-
   function setXrayMode(enabled: boolean): void {
     if (xrayActive === enabled) {
       emitWalkStatus(true)
@@ -699,9 +1332,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
     xrayActive = enabled
     applyXrayMaterials()
-    if (laserActive && navMode === 'walk') {
-      updateLaserMeasurement()
-    }
     emitWalkStatus(true)
   }
 
@@ -744,8 +1374,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       eyeHeightM: targetEyeHeightM,
       hitX: pinPt.x,
       hitY: pinPt.y,
-      hitZ: pinPt.z,
-      laserDistanceM: laserActive ? (centerHit?.distanceM ?? lastLaserDistanceM) : null
+      hitZ: pinPt.z
     }
   }
 
@@ -826,9 +1455,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     camera.lookAt(lookX, lookY, lookZ)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld(true)
-    if (laserActive) {
-      updateLaserMeasurement()
-    }
     emitWalkStatus()
     renderOnce()
   }
@@ -1208,6 +1834,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     scene.add(pinsGroup)
     rebuildPins()
 
+    measureGroup = new THREE.Group()
+    measureStaticGroup = new THREE.Group()
+    measurePreviewGroup = new THREE.Group()
+    measureGroup.add(measureStaticGroup)
+    measureGroup.add(measurePreviewGroup)
+    scene.add(measureGroup)
+
     clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 10)
     const helperGeom = new THREE.PlaneGeometry(1, 1)
     const helperMat = new THREE.MeshBasicMaterial({
@@ -1300,8 +1933,44 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   ])
 
   function handleKeyDown(e: KeyboardEvent): void {
-    if (navMode !== 'walk' || isTypingTarget(e.target)) return
+    if (disposed || isTypingTarget(e.target)) return
+    if (container.offsetParent === null) return
+
+    // Atalhos da Medição 3D (funcionam em Órbita e em 1ª Pessoa)
+    if (measureMode !== 'off') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        undoMeasurePoint()
+        return
+      }
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.key === 'Backspace') {
+          e.preventDefault()
+          undoMeasurePoint()
+          return
+        }
+        if (e.key === 'Enter' && measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3) {
+          e.preventDefault()
+          closeMeasureArea()
+          return
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setMeasureMode('off')
+          return
+        }
+      }
+    }
+
     if (e.ctrlKey || e.altKey || e.metaKey) return
+
+    if (e.code === 'KeyM' && !e.repeat && meshEntries.length > 0) {
+      e.preventDefault()
+      setMeasureMode(measureMode === 'off' ? 'distance' : 'off')
+      return
+    }
+
+    if (navMode !== 'walk') return
     if (e.key === 'Escape') {
       e.preventDefault()
       setNavigationMode('orbit')
@@ -1325,11 +1994,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     if (e.code === 'Digit3' && !e.repeat) {
       e.preventDefault()
       setEyeHeight(0.85)
-      return
-    }
-    if (e.code === 'KeyM' && !e.repeat) {
-      e.preventDefault()
-      setLaserMeasure(!laserActive)
       return
     }
     if (e.code === 'KeyX' && !e.repeat) {
@@ -1364,6 +2028,25 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function handleDoubleClick(e: MouseEvent): void {
+    if (measureMode !== 'off') {
+      e.preventDefault()
+      // Remove ponto duplicado criado pelo segundo clique do duplo-clique
+      if (measurePoints.length >= 2) {
+        const a = measurePoints[measurePoints.length - 1]
+        const b = measurePoints[measurePoints.length - 2]
+        if (dist3d(a, b) < 0.03) {
+          measurePoints = measurePoints.slice(0, -1)
+        }
+      }
+      if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3) {
+        closeMeasureArea()
+      } else {
+        rebuildMeasureStaticVisuals()
+        emitMeasureState()
+      }
+      return
+    }
+
     if (navMode !== 'walk' || !renderer || !camera || !raycaster || !THREE || meshEntries.length === 0) {
       return
     }
@@ -1426,7 +2109,37 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function handlePointerMove(e: PointerEvent): void {
-    if (dragMode === 'none') return
+    if (dragMode === 'none') {
+      if (measureMode !== 'off' && !measureAreaClosed && renderer && e.target === renderer.domElement) {
+        const snapClose =
+          measureMode === 'area' &&
+          measurePoints.length >= 3 &&
+          isPointerNearFirstMeasurePoint(e.clientX, e.clientY)
+        if (snapClose) {
+          measureHoverSnapClose = true
+          measureHoverPoint = { ...measurePoints[0] }
+        } else {
+          measureHoverSnapClose = false
+          measureHoverPoint = raycastModelSurface(e.clientX, e.clientY)
+        }
+        updateMeasurePreviewVisuals()
+        const nextLive =
+          measurePoints.length > 0 && measureHoverPoint
+            ? Math.round(dist3d(measurePoints[measurePoints.length - 1], measureHoverPoint) * 100) / 100
+            : null
+        if (nextLive !== lastEmittedLiveSegmentM) {
+          emitMeasureState()
+        }
+      } else if (measureHoverPoint !== null) {
+        measureHoverPoint = null
+        measureHoverSnapClose = false
+        updateMeasurePreviewVisuals()
+        if (lastEmittedLiveSegmentM !== null) {
+          emitMeasureState()
+        }
+      }
+      return
+    }
     const dx = e.clientX - lastX
     const dy = e.clientY - lastY
     lastX = e.clientX
@@ -1523,6 +2236,29 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     schedulePixelRatioRestore()
 
     if (wasOrbitClick && renderer && camera && raycaster && THREE) {
+      // 0) Modo de Medição 3D (DWG multipontos): intercepta clique sobre superfícies do modelo
+      if (measureMode !== 'off' && e.button === 0) {
+        if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3 && isPointerNearFirstMeasurePoint(e.clientX, e.clientY)) {
+          closeMeasureArea()
+          return
+        }
+        const hitPt = raycastModelSurface(e.clientX, e.clientY)
+        if (hitPt) {
+          if (measureMode === 'area' && measureAreaClosed) {
+            measurePoints = [hitPt]
+            measureAreaClosed = false
+          } else {
+            measurePoints = [...measurePoints, hitPt]
+          }
+          measureHoverPoint = hitPt
+          measureHoverSnapClose = false
+          rebuildMeasureStaticVisuals()
+          updateMeasurePreviewVisuals()
+          emitMeasureState()
+        }
+        return
+      }
+
       const rect = renderer.domElement.getBoundingClientRect()
       const ndc = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -1611,17 +2347,23 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
     clearPins()
     pendingPins = []
+    measureMode = 'off'
+    measurePoints = []
+    measureAreaClosed = false
+    measureHoverPoint = null
+    measureHoverSnapClose = false
+    container.classList.remove('is-measuring-3d')
+    clearMeasureStaticVisuals()
+    clearMeasurePreviewVisuals()
     meshEntries = []
     batchedEntries = []
     isHighlightActive = false
     xrayActive = false
-    laserActive = false
-    lastLaserDistanceM = null
-    lastLaserHitExpressID = null
     heightAnim = null
     teleportAnim = null
     cameraFlyAnim = null
     emitWalkStatus(true)
+    emitMeasureState()
     renderOnce()
   }
 
@@ -1916,8 +2658,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     setNavigationMode,
     getNavigationMode: () => navMode,
     setEyeHeight,
-    setLaserMeasure,
     setXrayMode,
+    setMeasureMode,
+    getMeasureMode: () => measureMode,
+    undoMeasurePoint,
+    closeMeasureArea,
+    clearMeasurement,
     getWalkCameraSnapshot,
     applyWalkCameraSnapshot,
     setAnnotationPins,

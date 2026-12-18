@@ -30,6 +30,8 @@ import {
   type BimAnnotationPin,
   type BimElementEstimatedMetrics,
   type BimEyeHeightPreset,
+  type BimMeasureMode,
+  type BimMeasureState,
   type BimViewPreset,
   type BimViewerController,
   type BimWalkCameraSnapshot,
@@ -118,8 +120,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let modalCameraSnapshot: BimWalkCameraSnapshot | null = null
   let modalMentionIds: string[] = []
   let activePinId: string | null = null
-  let currentLaserActive = false
   let currentXrayActive = false
+  let measureState: BimMeasureState = {
+    mode: 'off',
+    points: [],
+    segmentLengthsM: [],
+    totalDistanceM: 0,
+    liveSegmentM: null,
+    areaClosed: false,
+    areaM2: null,
+    perimeterM: null
+  }
   let activeModelNotice = ''
   let infoToastTimer: number | null = null
   let sideTab: SideTab = 'quantities'
@@ -186,6 +197,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
           title="Alternar entre Órbita 3D e Passeio Virtual em 1ª Pessoa (altura 1,70 m)"
         >
           🚶 Passeio 1ª Pessoa
+        </button>
+        <button
+          type="button"
+          class="compare-btn bim-measure-toggle-btn"
+          data-action="bim-toggle-measure"
+          aria-pressed="false"
+          disabled
+          title="Medição 3D multipontos estilo DWG — Distância e Área (tecla M)"
+        >
+          📏 Medir
         </button>
         <button
           type="button"
@@ -282,6 +303,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
 
             <button
               type="button"
+              class="bim-fs-btn"
+              data-action="bim-fs-toggle-measure"
+              aria-pressed="false"
+              disabled
+              title="Medição 3D multipontos — Distância e Área (tecla M)"
+            >
+              📏 Medir
+            </button>
+
+            <button
+              type="button"
               class="bim-fs-btn bim-fs-btn--info"
               data-action="bim-fs-info-btn"
               hidden
@@ -303,13 +335,32 @@ export function createBimView(options: BimViewOptions): BimViewController {
             </button>
           </div>
 
-          <div class="bim-laser-reticle" data-role="bim-laser-reticle" hidden aria-hidden="true">
-            <div class="bim-laser-reticle__cross">
-              <span class="bim-laser-reticle__h"></span>
-              <span class="bim-laser-reticle__v"></span>
-              <span class="bim-laser-reticle__dot"></span>
+          <!-- HUD Flutuante Compacto de Medição 3D (estilo DWG: Distância & Área) -->
+          <div class="bim-measure-hud" data-role="bim-measure-hud" role="region" aria-label="Medição 3D multipontos" hidden>
+            <div class="bim-measure-hud__top">
+              <div class="bim-measure-modes" role="group" aria-label="Modo de medição 3D">
+                <button type="button" class="bim-measure-mode-btn is-active" data-measure-mode="distance" aria-pressed="true" title="Medir distância em sequência (P1 → P2 → P3...)">
+                  Distância
+                </button>
+                <button type="button" class="bim-measure-mode-btn" data-measure-mode="area" aria-pressed="false" title="Medir área e perímetro de polígono 3D (3+ pontos)">
+                  Área
+                </button>
+              </div>
+              <div class="bim-measure-actions">
+                <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-measure-close-area" hidden title="Fechar polígono e calcular Área/Perímetro (Enter ou duplo clique)">
+                  ✓ Fechar Área
+                </button>
+                <button type="button" class="bim-hud-btn" data-action="bim-measure-undo" disabled title="Desfazer último ponto (Backspace ou Ctrl+Z)">
+                  ↩ Desfazer
+                </button>
+                <button type="button" class="bim-hud-btn" data-action="bim-measure-clear" disabled title="Limpar pontos da medição">
+                  Limpar
+                </button>
+                <button type="button" class="bim-ann-modal__close" data-action="bim-measure-exit" title="Sair do modo medição (Esc)" aria-label="Encerrar medição">×</button>
+              </div>
             </div>
-            <div class="bim-laser-reticle__readout" data-role="bim-laser-readout">—</div>
+            <div class="bim-measure-hud__readout" data-role="bim-measure-readout"></div>
+            <div class="bim-measure-hud__segments" data-role="bim-measure-segments" hidden></div>
           </div>
 
           <!-- Modal Compacto Flutuante de Apontamento 3D (funciona também em Tela Cheia) -->
@@ -372,15 +423,15 @@ export function createBimView(options: BimViewOptions): BimViewController {
                 <button type="button" class="bim-hud-btn" data-eye-height="0.85" title="Inspeção baixa / Agachado (tecla C ou 3)">0,85</button>
               </div>
 
-              <button type="button" class="bim-hud-btn" data-action="bim-toggle-laser" aria-pressed="false" title="Trena Laser Central (tecla M)">
-                🎯 Trena (M)
+              <button type="button" class="bim-hud-btn" data-action="bim-walk-toggle-measure" aria-pressed="false" title="Medição 3D multipontos — Distância e Área (tecla M)">
+                📏 Medir (M)
               </button>
 
               <button type="button" class="bim-hud-btn" data-action="bim-toggle-xray" aria-pressed="false" title="Modo Raio-X — reduz opacidade de paredes/estruturas (tecla X)">
                 👁 Raio-X (X)
               </button>
 
-              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z), alvo 3D e distância da trena (tecla N)">
+              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z) e alvo 3D para apontamento (tecla N)">
                 📍 Apontamento (N)
               </button>
 
@@ -399,11 +450,12 @@ export function createBimView(options: BimViewOptions): BimViewController {
                   <div><strong>Q / E</strong> Subir / Descer</div>
                   <div><strong>Arrastar</strong> Olhar ao redor</div>
                   <div><strong>1 / 2 / C</strong> Alturas (1,70 / 1,15 / 0,85 m)</div>
-                  <div><strong>M</strong> Trena Laser</div>
+                  <div><strong>M</strong> Medir 3D (Distância / Área)</div>
+                  <div><strong>Backspace / Ctrl+Z</strong> Desfazer ponto</div>
                   <div><strong>X</strong> Raio-X</div>
                   <div><strong>N</strong> Apontamento Aqui</div>
-                  <div><strong>2× Clique piso</strong> Teleportar</div>
-                  <div><strong>Esc</strong> Voltar para Órbita 3D</div>
+                  <div><strong>2× Clique piso</strong> Teleportar (ou fechar área)</div>
+                  <div><strong>Esc</strong> Sair da medição / Órbita 3D</div>
                 </div>
               </div>
 
@@ -450,21 +502,31 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const clipPosEl = root.querySelector<HTMLInputElement>('[data-role="clip-pos"]')!
   const clipInvertBtn = root.querySelector<HTMLButtonElement>('[data-action="clip-invert"]')!
   const walkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-walk"]')!
+  const measureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-measure"]')!
   const walkHudEl = root.querySelector<HTMLDivElement>('[data-role="bim-walk-hud"]')!
   const walkElevEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-elev"]')!
   const walkNoclipEl = root.querySelector<HTMLInputElement>('[data-role="bim-noclip"]')!
   const walkExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-exit-walk"]')!
-  const laserToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-laser"]')!
+  const walkMeasureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-walk-toggle-measure"]')!
   const xrayToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-xray"]')!
   const annotateHereBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-annotate-here"]')!
-  const laserReticleEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-reticle"]')!
-  const laserReadoutEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-readout"]')!
   const eyeHeightBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-eye-height]'))
   const shortcutsWrapEl = root.querySelector<HTMLDivElement>('[data-role="bim-shortcuts-wrap"]')!
   const shortcutsBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-walk-shortcuts"]')!
 
+  // Controles do HUD Flutuante de Medição 3D (estilo DWG)
+  const measureHudEl = root.querySelector<HTMLDivElement>('[data-role="bim-measure-hud"]')!
+  const measureReadoutEl = root.querySelector<HTMLDivElement>('[data-role="bim-measure-readout"]')!
+  const measureSegmentsEl = root.querySelector<HTMLDivElement>('[data-role="bim-measure-segments"]')!
+  const measureModeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-measure-mode]'))
+  const measureCloseAreaBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-measure-close-area"]')!
+  const measureUndoBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-measure-undo"]')!
+  const measureClearBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-measure-clear"]')!
+  const measureExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-measure-exit"]')!
+
   // Controles da Toolbar Flutuante de Tela Cheia
   const fsWalkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-walk"]')!
+  const fsMeasureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-measure"]')!
   const fsViewsTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-views-trigger"]')!
   const fsViewsMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-views-menu"]')!
   const fsClipTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-clip-trigger"]')!
@@ -631,18 +693,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
       ? `${activeRevision!.documentCode} ${activeRevision!.revLabel}`
       : 'Sessão local'
 
-    const laserTag =
-      typeof snap.laserDistanceM === 'number'
-        ? ` • 🎯 Trena: ${snap.laserDistanceM.toFixed(2).replace('.', ',')} m`
-        : ''
     const eyeStr = snap.eyeHeightM.toFixed(2).replace('.', ',')
-    annModalCoordsEl.textContent = `Câmera: X ${snap.x.toFixed(2)} · Y ${snap.y.toFixed(2)} · Z ${snap.z.toFixed(2)} • Olhos ${eyeStr} m${laserTag}`
-
-    const laserPrefill =
-      typeof snap.laserDistanceM === 'number'
-        ? `[Trena: ${snap.laserDistanceM.toFixed(2).replace('.', ',')} m] `
-        : ''
-    annModalTextEl.value = laserPrefill
+    annModalCoordsEl.textContent = `Câmera: X ${snap.x.toFixed(2)} · Y ${snap.y.toFixed(2)} · Z ${snap.z.toFixed(2)} • Olhos ${eyeStr} m`
+    annModalTextEl.value = ''
 
     // Menções opcionais quando houver obra/revisão vinculada
     const targetObraId = activeRevision?.obraId ?? activeObraId
@@ -1273,6 +1326,96 @@ export function createBimView(options: BimViewOptions): BimViewController {
     renderMaterialCard()
   })
 
+  function renderMeasureHud(state: BimMeasureState): void {
+    measureState = state
+    const isActive = state.mode !== 'off'
+
+    measureToggleBtn.classList.toggle('is-active', isActive)
+    measureToggleBtn.setAttribute('aria-pressed', String(isActive))
+    fsMeasureToggleBtn.classList.toggle('is-active', isActive)
+    fsMeasureToggleBtn.setAttribute('aria-pressed', String(isActive))
+    walkMeasureToggleBtn.classList.toggle('is-active', isActive)
+    walkMeasureToggleBtn.setAttribute('aria-pressed', String(isActive))
+
+    measureHudEl.hidden = !isActive
+    if (!isActive) return
+
+    measureModeBtns.forEach((btn) => {
+      const m = btn.dataset.measureMode as BimMeasureMode
+      const active = m === state.mode
+      btn.classList.toggle('is-active', active)
+      btn.setAttribute('aria-pressed', String(active))
+    })
+
+    const ptsCount = state.points.length
+    measureUndoBtn.disabled = ptsCount === 0
+    measureClearBtn.disabled = ptsCount === 0
+    measureCloseAreaBtn.hidden = !(state.mode === 'area' && ptsCount >= 3 && !state.areaClosed)
+
+    if (state.mode === 'distance') {
+      if (ptsCount === 0) {
+        measureReadoutEl.innerHTML =
+          '<span class="bim-measure-hint">Clique sobre superfícies do modelo 3D para marcar P1 → P2 → P3...</span>'
+      } else if (ptsCount === 1) {
+        const liveTxt =
+          state.liveSegmentM !== null
+            ? `<strong class="bim-measure-val">${formatPtNumber(state.liveSegmentM, 2)} m</strong> <span class="bim-measure-sub">(trecho ao vivo)</span>`
+            : '<span class="bim-measure-hint">Clique no próximo ponto (P2) para medir o trecho.</span>'
+        measureReadoutEl.innerHTML = `<span class="bim-measure-pill">P1 marcado</span> ${liveTxt}`
+      } else {
+        const liveHtml =
+          state.liveSegmentM !== null
+            ? `<span class="bim-measure-sub">Próx.: ${formatPtNumber(state.liveSegmentM, 2)} m</span>`
+            : ''
+        const lastSeg = state.segmentLengthsM[state.segmentLengthsM.length - 1] ?? 0
+        measureReadoutEl.innerHTML = `
+          <span class="bim-measure-stat">Total: <strong class="bim-measure-val">${formatPtNumber(state.totalDistanceM, 2)} m</strong></span>
+          <span class="bim-measure-sub">Último: ${formatPtNumber(lastSeg, 2)} m</span>
+          ${liveHtml}
+          <span class="bim-measure-pill">${ptsCount} pts</span>
+        `
+      }
+    } else {
+      if (ptsCount < 3) {
+        const needed = 3 - ptsCount
+        const liveTxt =
+          ptsCount > 0 && state.liveSegmentM !== null
+            ? ` · Trecho: <strong>${formatPtNumber(state.liveSegmentM, 2)} m</strong>`
+            : ''
+        measureReadoutEl.innerHTML = `
+          <span class="bim-measure-pill">${ptsCount}/3+ pts</span>
+          <span class="bim-measure-hint">Marque mais ${needed} ponto(s) sobre a superfície${liveTxt}</span>
+        `
+      } else {
+        const statusPill = state.areaClosed
+          ? '<span class="bim-measure-pill bim-measure-pill--closed">Fechada</span>'
+          : '<span class="bim-measure-pill">Clique em P1 ou 2× clique p/ fechar</span>'
+        measureReadoutEl.innerHTML = `
+          <span class="bim-measure-stat">Área: <strong class="bim-measure-val">${formatPtNumber(state.areaM2 ?? 0, 2)} m²</strong></span>
+          <span class="bim-measure-stat">Perím.: <strong class="bim-measure-val bim-measure-val--sec">${formatPtNumber(state.perimeterM ?? 0, 2)} m</strong></span>
+          ${statusPill}
+        `
+      }
+    }
+
+    if (state.segmentLengthsM.length > 0) {
+      measureSegmentsEl.hidden = false
+      measureSegmentsEl.innerHTML = state.segmentLengthsM
+        .map((len, idx) => {
+          const from = idx + 1
+          const to =
+            state.mode === 'area' && state.areaClosed && idx === state.segmentLengthsM.length - 1
+              ? 1
+              : idx + 2
+          return `<span class="bim-measure-seg-chip">P${from}→P${to}: ${formatPtNumber(len, 2)} m</span>`
+        })
+        .join('')
+    } else {
+      measureSegmentsEl.hidden = true
+      measureSegmentsEl.innerHTML = ''
+    }
+  }
+
   const bimViewer: BimViewerController = createBimViewer({
     container: host3d,
     onPinClicked: (pinId, screenPos) => {
@@ -1281,9 +1424,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
     onAnnotateHereShortcut: () => {
       openFloatingAnnotationModal()
     },
+    onMeasureChange: (state) => {
+      renderMeasureHud(state)
+    },
     onWalkStatusChange: (status) => {
       const isWalk = status.mode === 'walk'
-      currentLaserActive = status.laserActive
       currentXrayActive = status.xrayActive
 
       walkToggleBtn.classList.toggle('is-active', isWalk)
@@ -1305,28 +1450,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
         btn.setAttribute('aria-pressed', String(active))
       })
 
-      laserToggleBtn.classList.toggle('is-active', status.laserActive)
-      laserToggleBtn.setAttribute('aria-pressed', String(status.laserActive))
       xrayToggleBtn.classList.toggle('is-active', status.xrayActive)
       xrayToggleBtn.setAttribute('aria-pressed', String(status.xrayActive))
-
-      const showLaser = isWalk && status.laserActive
-      laserReticleEl.hidden = !showLaser
-      if (showLaser) {
-        if (status.laserDistanceM !== null) {
-          const distStr = `${status.laserDistanceM.toFixed(2).replace('.', ',')} m`
-          const hitEl =
-            status.laserHitExpressID !== null && model
-              ? model.elements.find((el) => el.expressID === status.laserHitExpressID)
-              : null
-          const targetSuffix = hitEl ? ` • ${hitEl.ifcClass}` : ''
-          laserReadoutEl.textContent = `${distStr}${targetSuffix}`
-          laserReadoutEl.classList.add('has-hit')
-        } else {
-          laserReadoutEl.textContent = 'Sem superfície alvo'
-          laserReadoutEl.classList.remove('has-hit')
-        }
-      }
     },
     onElementSelected: (expressID, estimated?: BimElementEstimatedMetrics | null) => {
       selectedExpressId = expressID
@@ -2215,7 +2340,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
       showAllBtn.hidden = true
       walkToggleBtn.disabled = false
       fsWalkToggleBtn.disabled = false
+      measureToggleBtn.disabled = false
+      fsMeasureToggleBtn.disabled = false
       bimViewer.setNavigationMode('orbit')
+      bimViewer.setMeasureMode('off')
       renderMaterialCard()
 
       fileMetaEl.textContent = revisionContext
@@ -2364,14 +2492,50 @@ export function createBimView(options: BimViewOptions): BimViewController {
     })
   })
 
-  laserToggleBtn.addEventListener('click', () => {
-    const next = !currentLaserActive
-    bimViewer.setLaserMeasure(next)
+  const toggleMeasure3D = (): void => {
+    if (!model) return
+    closeFsPopovers()
+    const nextMode: BimMeasureMode = measureState.mode === 'off' ? 'distance' : 'off'
+    bimViewer.setMeasureMode(nextMode)
     onStatusMessage?.(
-      next
-        ? 'Trena Laser Central ativada — aponte o centro da tela para medir distâncias em tempo real.'
-        : 'Trena Laser Central desativada.'
+      nextMode !== 'off'
+        ? 'Medição 3D (estilo DWG) ativada — clique em superfícies para marcar pontos. Backspace/Ctrl+Z desfaz; Esc encerra.'
+        : 'Medição 3D encerrada.'
     )
+  }
+
+  measureToggleBtn.addEventListener('click', toggleMeasure3D)
+  fsMeasureToggleBtn.addEventListener('click', toggleMeasure3D)
+  walkMeasureToggleBtn.addEventListener('click', toggleMeasure3D)
+
+  measureModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!model) return
+      const mode = btn.dataset.measureMode as BimMeasureMode
+      bimViewer.setMeasureMode(mode)
+      onStatusMessage?.(
+        mode === 'area'
+          ? 'Modo Medir Área 3D — marque 3 ou mais pontos e clique em P1, Fechar Área ou dê duplo clique.'
+          : 'Modo Medir Distância 3D — clique em sequência (P1 → P2 → P3...) para somar trechos.'
+      )
+    })
+  })
+
+  measureCloseAreaBtn.addEventListener('click', () => {
+    bimViewer.closeMeasureArea()
+  })
+
+  measureUndoBtn.addEventListener('click', () => {
+    bimViewer.undoMeasurePoint()
+  })
+
+  measureClearBtn.addEventListener('click', () => {
+    bimViewer.clearMeasurement()
+  })
+
+  measureExitBtn.addEventListener('click', () => {
+    bimViewer.setMeasureMode('off')
+    onStatusMessage?.('Medição 3D encerrada.')
   })
 
   xrayToggleBtn.addEventListener('click', () => {
