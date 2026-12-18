@@ -15,11 +15,56 @@ import type { IfcMeshGeometryData } from './ifcParser'
 export type BimViewPreset = 'perspective' | 'top' | 'front' | 'side' | 'fit'
 export type ClipAxis = 'x' | 'y' | 'z'
 export type BimNavigationMode = 'orbit' | 'walk'
+export type BimEyeHeightPreset = 1.7 | 1.15 | 0.85
+
+export interface BimWalkCameraSnapshot {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  eyeHeightM: BimEyeHeightPreset
+}
 
 export interface BimWalkStatus {
   mode: BimNavigationMode
   elevationM: number
+  eyeHeightM: BimEyeHeightPreset
   noclip: boolean
+  laserActive: boolean
+  laserDistanceM: number | null
+  laserHitExpressID: number | null
+  xrayActive: boolean
+}
+
+export function encodeBimCameraSnapshot(snap: BimWalkCameraSnapshot): string {
+  const f = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : '0')
+  return `BIM3D:${f(snap.x)},${f(snap.y)},${f(snap.z)},${f(snap.yaw)},${f(snap.pitch)},${snap.eyeHeightM.toFixed(2)}`
+}
+
+export function parseBimCameraSnapshot(
+  layerName: string | null | undefined
+): BimWalkCameraSnapshot | null {
+  if (!layerName || !layerName.startsWith('BIM3D:')) return null
+  const parts = layerName.slice(6).split(',').map((s) => Number.parseFloat(s.trim()))
+  if (parts.length < 5 || parts.slice(0, 5).some((n) => !Number.isFinite(n))) {
+    return null
+  }
+  const rawEye = parts[5]
+  const eyeHeightM: BimEyeHeightPreset =
+    rawEye !== undefined && Math.abs(rawEye - 0.85) < 0.08
+      ? 0.85
+      : rawEye !== undefined && Math.abs(rawEye - 1.15) < 0.08
+        ? 1.15
+        : 1.7
+  return {
+    x: parts[0],
+    y: parts[1],
+    z: parts[2],
+    yaw: parts[3],
+    pitch: Math.max(-1.42, Math.min(1.42, parts[4])),
+    eyeHeightM
+  }
 }
 
 export interface ClipPlaneState {
@@ -41,11 +86,19 @@ export interface LoadedGltfSummary {
 }
 
 export interface BimViewerController {
-  loadMeshes: (meshes: IfcMeshGeometryData[]) => Promise<void>
+  loadMeshes: (
+    meshes: IfcMeshGeometryData[],
+    classByExpressId?: ReadonlyMap<number, string>
+  ) => Promise<void>
   loadGltfFile: (file: File) => Promise<LoadedGltfSummary>
   setViewPreset: (preset: BimViewPreset) => void
   setNavigationMode: (mode: BimNavigationMode) => void
   getNavigationMode: () => BimNavigationMode
+  setEyeHeight: (preset: BimEyeHeightPreset) => void
+  setLaserMeasure: (enabled: boolean) => void
+  setXrayMode: (enabled: boolean) => void
+  getWalkCameraSnapshot: () => BimWalkCameraSnapshot
+  applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot) => void
   setNoclip: (enabled: boolean) => void
   setClipState: (state: ClipPlaneState) => void
   setCanvasTheme: (theme: 'dark' | 'light') => void
@@ -69,11 +122,54 @@ async function loadThreeLazy(): Promise<ThreeModule> {
 
 interface MeshEntry {
   expressID: number
+  ifcClass: string
   mesh: ThreeTypes.Mesh
   baseMaterial: ThreeTypes.MeshStandardMaterial
   highlightMaterial: ThreeTypes.MeshStandardMaterial
+  origOpacity: number
+  origTransparent: boolean
+  origDepthWrite: boolean
   boundingRadius: number
   boundingCenter: [number, number, number]
+}
+
+const XRAY_MEP_KEYWORDS = [
+  'PIPE',
+  'DUCT',
+  'FLOW',
+  'CABLE',
+  'VALVE',
+  'PUMP',
+  'FITTING',
+  'SANITARY',
+  'CONDUIT',
+  'DISTRIBUTION',
+  'TERMINAL',
+  'SPRINKLER'
+]
+
+const XRAY_STRUCTURAL_KEYWORDS = [
+  'WALL',
+  'SLAB',
+  'COLUMN',
+  'BEAM',
+  'ROOF',
+  'CURTAINWALL',
+  'PLATE',
+  'COVERING',
+  'STAIR',
+  'FOOTING',
+  'BUILDINGELEMENTPROXY'
+]
+
+function isMepClass(ifcClass: string): boolean {
+  const upper = ifcClass.toUpperCase()
+  return XRAY_MEP_KEYWORDS.some((kw) => upper.includes(kw))
+}
+
+function isStructuralOrWallClass(ifcClass: string): boolean {
+  const upper = ifcClass.toUpperCase()
+  return XRAY_STRUCTURAL_KEYWORDS.some((kw) => upper.includes(kw))
 }
 
 interface BatchedMeshEntry {
@@ -206,9 +302,15 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let highPerformanceMode = false
   let wheelIdleTimer: number | null = null
 
-  // Estado do modo Passeio Virtual (1ª Pessoa — 1,70 m)
+  // Estado do modo Passeio Virtual (1ª Pessoa — alturas 1,70 / 1,15 / 0,85 m)
   let navMode: BimNavigationMode = 'orbit'
   let noclip = false
+  let targetEyeHeightM: BimEyeHeightPreset = 1.7
+  let currentEyeHeightM = HUMAN_EYE_HEIGHT_M
+  let laserActive = false
+  let lastLaserDistanceM: number | null = null
+  let lastLaserHitExpressID: number | null = null
+  let xrayActive = false
   let walkPos = { x: 0, y: HUMAN_EYE_HEIGHT_M, z: 4 }
   let walkYaw = 0 // rad (0 = olhando para -Z)
   let walkPitch = 0 // rad
@@ -223,7 +325,17 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     startTime: number
     durationMs: number
   } | null = null
+  let heightAnim: {
+    startEye: number
+    endEye: number
+    startY: number
+    endY: number
+    startTime: number
+    durationMs: number
+  } | null = null
   let lastReportedElevation = Number.NaN
+  let lastReportedLaserDist: number | null = null
+  let lastReportedLaserId: number | null = null
 
   // Estado de interação do mouse (orbit / pan / walk-look / click)
   let dragMode: 'none' | 'orbit' | 'pan' | 'walk-look' = 'none'
@@ -235,13 +347,195 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   function emitWalkStatus(force = false): void {
     const elevationM = Math.round((walkPos.y - bboxMin.y) * 100) / 100
-    if (!force && Math.abs(elevationM - lastReportedElevation) < 0.01) return
+    const elevChanged = Number.isNaN(lastReportedElevation) || Math.abs(elevationM - lastReportedElevation) >= 0.01
+    const laserChanged =
+      lastLaserDistanceM !== lastReportedLaserDist ||
+      lastLaserHitExpressID !== lastReportedLaserId
+    if (!force && !elevChanged && !laserChanged) return
     lastReportedElevation = elevationM
+    lastReportedLaserDist = lastLaserDistanceM
+    lastReportedLaserId = lastLaserHitExpressID
     onWalkStatusChange?.({
       mode: navMode,
       elevationM,
-      noclip
+      eyeHeightM: targetEyeHeightM,
+      noclip,
+      laserActive,
+      laserDistanceM: laserActive ? lastLaserDistanceM : null,
+      laserHitExpressID: laserActive ? lastLaserHitExpressID : null,
+      xrayActive
     })
+  }
+
+  function updateLaserMeasurement(): void {
+    if (!laserActive || navMode !== 'walk' || !THREE || !raycaster || !camera || meshEntries.length === 0) {
+      lastLaserDistanceM = null
+      lastLaserHitExpressID = null
+      return
+    }
+    const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
+    if (visibleMeshes.length === 0) {
+      lastLaserDistanceM = null
+      lastLaserHitExpressID = null
+      return
+    }
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
+    raycaster.near = 0.05
+    raycaster.far = 300
+    const hits = raycaster.intersectObjects(visibleMeshes, false)
+    raycaster.near = 0
+    raycaster.far = Infinity
+
+    for (const hit of hits) {
+      if (clipState.enabled && clipPlane && clipPlane.distanceToPoint(hit.point) < -0.002) {
+        continue
+      }
+      const entry = meshEntries.find((m) => m.mesh === hit.object)
+      lastLaserDistanceM = Math.round(hit.distance * 100) / 100
+      lastLaserHitExpressID = entry?.expressID ?? null
+      return
+    }
+
+    lastLaserDistanceM = null
+    lastLaserHitExpressID = null
+  }
+
+  function applyXrayMaterials(): void {
+    if (meshEntries.length === 0) return
+
+    if (xrayActive) {
+      if (batchedGroup) batchedGroup.visible = false
+      if (modelGroup) modelGroup.visible = true
+
+      const hasMep = meshEntries.some((e) => isMepClass(e.ifcClass))
+      const hasStructural = meshEntries.some((e) => isStructuralOrWallClass(e.ifcClass))
+      const selectiveWalls = hasMep && hasStructural
+
+      for (const entry of meshEntries) {
+        const makeTranslucent = selectiveWalls
+          ? isStructuralOrWallClass(entry.ifcClass)
+          : !isMepClass(entry.ifcClass)
+        if (makeTranslucent) {
+          entry.baseMaterial.transparent = true
+          entry.baseMaterial.opacity = 0.25
+          entry.baseMaterial.depthWrite = false
+        } else {
+          entry.baseMaterial.transparent = entry.origTransparent
+          entry.baseMaterial.opacity = entry.origOpacity
+          entry.baseMaterial.depthWrite = entry.origDepthWrite
+        }
+        entry.baseMaterial.needsUpdate = true
+      }
+    } else {
+      for (const entry of meshEntries) {
+        entry.baseMaterial.transparent = entry.origTransparent
+        entry.baseMaterial.opacity = entry.origOpacity
+        entry.baseMaterial.depthWrite = entry.origDepthWrite
+        entry.baseMaterial.needsUpdate = true
+      }
+      if (!isHighlightActive && batchedGroup && batchedEntries.length > 0 && modelGroup) {
+        batchedGroup.visible = true
+        modelGroup.visible = false
+      }
+    }
+
+    renderOnce()
+  }
+
+  function setEyeHeight(preset: BimEyeHeightPreset): void {
+    const prevTarget = targetEyeHeightM
+    targetEyeHeightM = preset
+    if (navMode !== 'walk') {
+      currentEyeHeightM = preset
+      emitWalkStatus(true)
+      return
+    }
+    const deltaY = preset - currentEyeHeightM
+    if (Math.abs(deltaY) < 0.005 && prevTarget === preset) {
+      emitWalkStatus(true)
+      return
+    }
+    teleportAnim = null
+    heightAnim = {
+      startEye: currentEyeHeightM,
+      endEye: preset,
+      startY: walkPos.y,
+      endY: Math.max(bboxMin.y + 0.35, walkPos.y + deltaY),
+      startTime: performance.now(),
+      durationMs: 220
+    }
+    emitWalkStatus(true)
+    ensureWalkLoop()
+  }
+
+  function setLaserMeasure(enabled: boolean): void {
+    laserActive = enabled
+    if (enabled && navMode === 'walk') {
+      updateLaserMeasurement()
+    } else {
+      lastLaserDistanceM = null
+      lastLaserHitExpressID = null
+    }
+    emitWalkStatus(true)
+  }
+
+  function setXrayMode(enabled: boolean): void {
+    if (xrayActive === enabled) {
+      emitWalkStatus(true)
+      return
+    }
+    xrayActive = enabled
+    applyXrayMaterials()
+    if (laserActive && navMode === 'walk') {
+      updateLaserMeasurement()
+    }
+    emitWalkStatus(true)
+  }
+
+  function getWalkCameraSnapshot(): BimWalkCameraSnapshot {
+    if (navMode === 'walk') {
+      return {
+        x: Math.round(walkPos.x * 1000) / 1000,
+        y: Math.round(walkPos.y * 1000) / 1000,
+        z: Math.round(walkPos.z * 1000) / 1000,
+        yaw: Math.round(walkYaw * 1000) / 1000,
+        pitch: Math.round(walkPitch * 1000) / 1000,
+        eyeHeightM: targetEyeHeightM
+      }
+    }
+    const pos = camera ? camera.position : { x: walkPos.x, y: walkPos.y, z: walkPos.z }
+    const dx = target.x - pos.x
+    const dy = target.y - pos.y
+    const dz = target.z - pos.z
+    const horiz = Math.hypot(dx, dz) || 1
+    const derivedYaw = Math.atan2(-dx, -dz)
+    const derivedPitch = Math.max(-1.42, Math.min(1.42, Math.atan2(dy, horiz)))
+    return {
+      x: Math.round(pos.x * 1000) / 1000,
+      y: Math.round(pos.y * 1000) / 1000,
+      z: Math.round(pos.z * 1000) / 1000,
+      yaw: Math.round(derivedYaw * 1000) / 1000,
+      pitch: Math.round(derivedPitch * 1000) / 1000,
+      eyeHeightM: targetEyeHeightM
+    }
+  }
+
+  function applyWalkCameraSnapshot(snapshot: BimWalkCameraSnapshot): void {
+    navMode = 'walk'
+    pressedKeys.clear()
+    teleportAnim = null
+    heightAnim = null
+    stopWalkLoop()
+    targetEyeHeightM = snapshot.eyeHeightM
+    currentEyeHeightM = snapshot.eyeHeightM
+    walkPos = { x: snapshot.x, y: snapshot.y, z: snapshot.z }
+    walkYaw = snapshot.yaw
+    walkPitch = Math.max(-1.42, Math.min(1.42, snapshot.pitch))
+    if (camera) {
+      camera.fov = WALK_FOV
+    }
+    updateWalkCamera()
+    emitWalkStatus(true)
   }
 
   function updateWalkCamera(): void {
@@ -253,6 +547,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     const lookZ = walkPos.z - Math.cos(walkYaw) * cosPitch
     camera.lookAt(lookX, lookY, lookZ)
     camera.updateProjectionMatrix()
+    camera.updateMatrixWorld(true)
+    if (laserActive) {
+      updateLaserMeasurement()
+    }
     emitWalkStatus()
     renderOnce()
   }
@@ -294,7 +592,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
     if (visibleMeshes.length === 0) return false
     const dir = new THREE.Vector3(dx / len, 0, dz / len)
-    const origin = new THREE.Vector3(walkPos.x, walkPos.y - 0.55, walkPos.z)
+    const chestDrop = Math.min(0.55, currentEyeHeightM * 0.42)
+    const origin = new THREE.Vector3(walkPos.x, walkPos.y - chestDrop, walkPos.z)
     raycaster.set(origin, dir)
     raycaster.near = 0.05
     raycaster.far = Math.max(WALL_COLLISION_DIST_M, len + 0.15)
@@ -323,6 +622,18 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       walkLoopLastTime = now
 
       let changed = false
+
+      if (heightAnim) {
+        const rawH = Math.min(1, (now - heightAnim.startTime) / heightAnim.durationMs)
+        const easeH = 1 - Math.pow(1 - rawH, 3)
+        currentEyeHeightM = heightAnim.startEye + (heightAnim.endEye - heightAnim.startEye) * easeH
+        walkPos.y = heightAnim.startY + (heightAnim.endY - heightAnim.startY) * easeH
+        changed = true
+        if (rawH >= 1) {
+          currentEyeHeightM = heightAnim.endEye
+          heightAnim = null
+        }
+      }
 
       if (teleportAnim) {
         const rawT = Math.min(1, (now - teleportAnim.startTime) / teleportAnim.durationMs)
@@ -377,12 +688,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         }
 
         if (vertInput !== 0) {
-          walkPos.y = Math.max(bboxMin.y + 0.4, walkPos.y + vertInput * vertSpeed * dt)
+          heightAnim = null
+          walkPos.y = Math.max(bboxMin.y + 0.35, walkPos.y + vertInput * vertSpeed * dt)
           changed = true
-        } else if (!noclip && changed) {
-          const floorY = sampleFloorYAt(walkPos.x, walkPos.y - 0.2, walkPos.z, 2.6)
+        } else if (!noclip && !heightAnim && changed) {
+          const floorY = sampleFloorYAt(walkPos.x, walkPos.y - 0.15, walkPos.z, 2.6)
           if (floorY !== null) {
-            const targetEyeY = floorY + HUMAN_EYE_HEIGHT_M
+            const targetEyeY = floorY + currentEyeHeightM
             walkPos.y += (targetEyeY - walkPos.y) * Math.min(1, dt * 10)
           }
         }
@@ -392,7 +704,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         updateWalkCamera()
       }
 
-      if (teleportAnim !== null || pressedKeys.size > 0) {
+      if (teleportAnim !== null || heightAnim !== null || pressedKeys.size > 0) {
         walkLoopRafId = window.requestAnimationFrame(tick)
       }
     }
@@ -413,6 +725,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     if (mode === 'walk') {
       camera.fov = WALK_FOV
+      currentEyeHeightM = targetEyeHeightM
       const cx = (bboxMin.x + bboxMax.x) / 2
       const cz = (bboxMin.z + bboxMax.z) / 2
       const span = Math.max(4, bboxMax.x - bboxMin.x, bboxMax.z - bboxMin.z)
@@ -421,7 +734,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const baseFloorY = probedFloor ?? bboxMin.y
       walkPos = {
         x: cx,
-        y: baseFloorY + HUMAN_EYE_HEIGHT_M,
+        y: baseFloorY + targetEyeHeightM,
         z: startZ
       }
       walkYaw = 0
@@ -429,6 +742,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       updateWalkCamera()
       emitWalkStatus(true)
     } else {
+      heightAnim = null
       camera.fov = ORBIT_FOV
       updateCameraPosition()
       emitWalkStatus(true)
@@ -691,9 +1005,40 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   function handleKeyDown(e: KeyboardEvent): void {
     if (navMode !== 'walk' || isTypingTarget(e.target)) return
+    if (e.ctrlKey || e.altKey || e.metaKey) return
     if (e.key === 'Escape') {
       e.preventDefault()
       setNavigationMode('orbit')
+      return
+    }
+    if (e.code === 'KeyC' && !e.repeat) {
+      e.preventDefault()
+      setEyeHeight(targetEyeHeightM === 0.85 ? 1.7 : 0.85)
+      return
+    }
+    if (e.code === 'Digit1' && !e.repeat) {
+      e.preventDefault()
+      setEyeHeight(1.7)
+      return
+    }
+    if (e.code === 'Digit2' && !e.repeat) {
+      e.preventDefault()
+      setEyeHeight(1.15)
+      return
+    }
+    if (e.code === 'Digit3' && !e.repeat) {
+      e.preventDefault()
+      setEyeHeight(0.85)
+      return
+    }
+    if (e.code === 'KeyM' && !e.repeat) {
+      e.preventDefault()
+      setLaserMeasure(!laserActive)
+      return
+    }
+    if (e.code === 'KeyX' && !e.repeat) {
+      e.preventDefault()
+      setXrayMode(!xrayActive)
       return
     }
     if (WALK_CONTROL_KEYS.has(e.code)) {
@@ -736,12 +1081,14 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       normalMatrix.getNormalMatrix(hit.object.matrixWorld)
       const worldNormal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize()
       if (Math.abs(worldNormal.y) >= 0.45) {
+        heightAnim = null
+        currentEyeHeightM = targetEyeHeightM
         teleportAnim = {
           startX: walkPos.x,
           startY: walkPos.y,
           startZ: walkPos.z,
           endX: hit.point.x,
-          endY: hit.point.y + HUMAN_EYE_HEIGHT_M,
+          endY: hit.point.y + targetEyeHeightM,
           endZ: hit.point.z,
           startTime: performance.now(),
           durationMs: 320
@@ -877,6 +1224,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     meshEntries = []
     batchedEntries = []
     isHighlightActive = false
+    xrayActive = false
+    laserActive = false
+    lastLaserDistanceM = null
+    lastLaserHitExpressID = null
+    heightAnim = null
+    teleportAnim = null
+    emitWalkStatus(true)
     renderOnce()
   }
 
@@ -951,14 +1305,17 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       entry.mesh.visible = true
       entry.mesh.material = entry.baseMaterial
     }
-    if (batchedGroup && batchedEntries.length > 0 && modelGroup) {
+    if (!xrayActive && batchedGroup && batchedEntries.length > 0 && modelGroup) {
       batchedGroup.visible = true
       modelGroup.visible = false
     }
     renderOnce()
   }
 
-  async function loadMeshes(meshes: IfcMeshGeometryData[]): Promise<void> {
+  async function loadMeshes(
+    meshes: IfcMeshGeometryData[],
+    classByExpressId?: ReadonlyMap<number, string>
+  ): Promise<void> {
     await ensureInitialized()
     if (!THREE || !modelGroup) return
 
@@ -1008,11 +1365,16 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const mesh = new THREE.Mesh(geometry, baseMaterial)
       modelGroup.add(mesh)
       const sphere = geometry.boundingSphere
+      const origTransparent = a < 0.99
       meshEntries.push({
         expressID: first.expressID,
+        ifcClass: classByExpressId?.get(first.expressID) ?? '',
         mesh,
         baseMaterial,
         highlightMaterial,
+        origOpacity: a,
+        origTransparent,
+        origDepthWrite: baseMaterial.depthWrite,
         boundingRadius: sphere ? sphere.radius : 0,
         boundingCenter: sphere ? [sphere.center.x, sphere.center.y, sphere.center.z] : [0, 0, 0]
       })
@@ -1123,9 +1485,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const sphere = geom.boundingSphere
       meshEntries.push({
         expressID,
+        ifcClass: obj.name || 'GLTF_MESH',
         mesh,
         baseMaterial,
         highlightMaterial,
+        origOpacity: baseMaterial.opacity,
+        origTransparent: baseMaterial.transparent,
+        origDepthWrite: baseMaterial.depthWrite,
         boundingRadius: sphere ? sphere.radius : 0,
         boundingCenter: sphere ? [sphere.center.x, sphere.center.y, sphere.center.z] : [0, 0, 0]
       })
@@ -1158,6 +1524,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     setViewPreset,
     setNavigationMode,
     getNavigationMode: () => navMode,
+    setEyeHeight,
+    setLaserMeasure,
+    setXrayMode,
+    getWalkCameraSnapshot,
+    applyWalkCameraSnapshot,
     setNoclip: (enabled: boolean) => {
       noclip = enabled
       emitWalkStatus(true)

@@ -1189,6 +1189,15 @@ function bootstrap(): void {
     await shellRef.platformPanel.openRevisionById(target.documentId, target.revisionId)
 
     const currentFmt = store.getState().document?.format
+    if (target.layerName?.startsWith('BIM3D:')) {
+      const restored = shellRef.phase2Workspace.applyBimCameraSnapshot(target.layerName)
+      if (restored) {
+        store.setState({
+          statusMessage: 'Vista 3D do apontamento restaurada no Passeio 1ª Pessoa.'
+        })
+        return
+      }
+    }
     if (currentFmt === 'pdf' && pdfViewer?.isActive()) {
       const pageMatch = target.layerName?.match(/^PDF:P(\d+)$/)
       const pageNum = pageMatch ? Number.parseInt(pageMatch[1], 10) : 1

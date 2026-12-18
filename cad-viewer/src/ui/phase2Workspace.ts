@@ -58,6 +58,7 @@ export interface Phase2WorkspaceController {
   setView: (view: AppViewMode) => Promise<void>
   setAuthenticated: (authenticated: boolean) => void
   openIfcFileInBim: (file: File, revisionContext?: ActiveRevisionContext | null) => Promise<void>
+  applyBimCameraSnapshot: (layerName: string | null | undefined) => boolean
   setBimTheme: (theme: 'dark' | 'light') => void
   setBimPerformanceMode: (highPerformance: boolean) => void
   zoomToFitBim: () => void
@@ -542,6 +543,7 @@ export function createPhase2Workspace(
       await setView('bim')
       await bimView.loadIfcFile(file, revisionContext ?? null)
     },
+    applyBimCameraSnapshot: (layerName) => bimView.applyCameraSnapshotFromLayerName(layerName),
     setBimTheme: (theme: 'dark' | 'light') => {
       bimView.setCanvasTheme(theme)
     },

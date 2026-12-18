@@ -21,8 +21,12 @@ import {
 } from '../state/performanceSettings'
 import {
   createBimViewer,
+  encodeBimCameraSnapshot,
+  parseBimCameraSnapshot,
+  type BimEyeHeightPreset,
   type BimViewPreset,
   type BimViewerController,
+  type BimWalkCameraSnapshot,
   type ClipAxis,
   type ClipPlaneState
 } from '../bim/bimViewer'
@@ -55,6 +59,7 @@ export interface BimViewController {
     documents?: DocumentItem[]
   }) => void
   loadIfcFile: (file: File, revisionContext?: ActiveRevisionContext | null) => Promise<void>
+  applyCameraSnapshotFromLayerName: (layerName: string | null | undefined) => boolean
   setCanvasTheme: (theme: 'dark' | 'light') => void
   setPerformanceMode: (highPerformance: boolean) => void
   zoomToFit: () => void
@@ -89,6 +94,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let annotations: AnnotationItem[] = []
   let annotationsLoading = false
   let annotationDraftPrefill = ''
+  let pendingCameraSnapshot: BimWalkCameraSnapshot | null = null
+  let currentLaserActive = false
+  let currentXrayActive = false
   let sideTab: SideTab = 'quantities'
   let storeyFilter = ''
   let searchFilter = ''
@@ -169,14 +177,42 @@ export function createBimView(options: BimViewOptions): BimViewController {
               <p>Clique em <strong>Abrir arquivo 3D</strong> para visualizar o modelo 3D, aplicar vistas, passeio virtual em 1ª pessoa e cortes, extrair quantitativos e estruturar itens de orçamento.</p>
             </div>
           </div>
+          <div class="bim-laser-reticle" data-role="bim-laser-reticle" hidden aria-hidden="true">
+            <div class="bim-laser-reticle__cross">
+              <span class="bim-laser-reticle__h"></span>
+              <span class="bim-laser-reticle__v"></span>
+              <span class="bim-laser-reticle__dot"></span>
+            </div>
+            <div class="bim-laser-reticle__readout" data-role="bim-laser-readout">—</div>
+          </div>
           <div class="bim-walk-hud" data-role="bim-walk-hud" hidden>
             <div class="bim-walk-hud__top">
-              <span class="bim-walk-hud__badge">🚶 PASSEIO 1ª PESSOA • 1,70 m</span>
+              <span class="bim-walk-hud__badge" data-role="bim-walk-badge">🚶 PASSEIO 1ª PESSOA • 1,70 m</span>
               <span class="bim-walk-hud__elev" data-role="bim-walk-elev">Cota: +1,70 m</span>
+
+              <div class="bim-eye-group" role="group" aria-label="Altura de visão">
+                <button type="button" class="bim-hud-btn is-active" data-eye-height="1.7" title="Altura padrão em pé (tecla 1)">1,70 m</button>
+                <button type="button" class="bim-hud-btn" data-eye-height="1.15" title="Acessibilidade / Cadeirante NBR 9050 (tecla 2)">1,15 m</button>
+                <button type="button" class="bim-hud-btn" data-eye-height="0.85" title="Inspeção baixa / Agachado (tecla C ou 3)">0,85 m (C)</button>
+              </div>
+
+              <button type="button" class="bim-hud-btn" data-action="bim-toggle-laser" aria-pressed="false" title="Trena Laser Central — mede distância do centro da câmera (tecla M)">
+                🎯 Trena (M)
+              </button>
+
+              <button type="button" class="bim-hud-btn" data-action="bim-toggle-xray" aria-pressed="false" title="Modo Raio-X — reduz opacidade de paredes/estruturas para ver tubulações (tecla X)">
+                👁 Raio-X (X)
+              </button>
+
+              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z) e ângulo atual para registrar apontamento 3D">
+                📍 Apontamento Aqui
+              </button>
+
               <label class="bim-walk-hud__noclip" title="Desativa colisão com paredes e gravidade para inspecionar shafts e entreforros">
                 <input type="checkbox" data-role="bim-noclip" />
                 <span>Atravessar Paredes (Noclip)</span>
               </label>
+
               <button type="button" class="bim-walk-hud__exit" data-action="bim-exit-walk" title="Voltar para modo Órbita 3D (Esc)">
                 Órbita 3D
               </button>
@@ -185,7 +221,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
               <span><strong>WASD / Setas</strong> Andar</span>
               <span><strong>Shift</strong> Correr</span>
               <span><strong>Q / E</strong> Subir/Descer</span>
-              <span><strong>Arrastar</strong> Olhar</span>
+              <span><strong>1 / 2 / C</strong> Alturas (1,70 / 1,15 / 0,85 m)</span>
+              <span><strong>M</strong> Trena Laser</span>
+              <span><strong>X</strong> Raio-X</span>
               <span><strong>2× Clique piso</strong> Teleportar</span>
               <span><strong>Esc</strong> Sair</span>
             </div>
@@ -226,9 +264,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const clipInvertBtn = root.querySelector<HTMLButtonElement>('[data-action="clip-invert"]')!
   const walkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-walk"]')!
   const walkHudEl = root.querySelector<HTMLDivElement>('[data-role="bim-walk-hud"]')!
+  const walkBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-badge"]')!
   const walkElevEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-elev"]')!
   const walkNoclipEl = root.querySelector<HTMLInputElement>('[data-role="bim-noclip"]')!
   const walkExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-exit-walk"]')!
+  const laserToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-laser"]')!
+  const xrayToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-xray"]')!
+  const annotateHereBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-annotate-here"]')!
+  const laserReticleEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-reticle"]')!
+  const laserReadoutEl = root.querySelector<HTMLDivElement>('[data-role="bim-laser-readout"]')!
+  const eyeHeightBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-eye-height]'))
 
   const setError = (msg: string): void => {
     errorEl.hidden = !msg
@@ -244,13 +289,56 @@ export function createBimView(options: BimViewOptions): BimViewController {
     container: host3d,
     onWalkStatusChange: (status) => {
       const isWalk = status.mode === 'walk'
+      currentLaserActive = status.laserActive
+      currentXrayActive = status.xrayActive
+
       walkToggleBtn.classList.toggle('is-active', isWalk)
       walkToggleBtn.setAttribute('aria-pressed', String(isWalk))
       walkToggleBtn.textContent = isWalk ? '🔄 Órbita 3D' : '🚶 Passeio 1ª Pessoa'
       walkHudEl.hidden = !isWalk
       walkNoclipEl.checked = status.noclip
+
+      const eyeStr = status.eyeHeightM.toFixed(2).replace('.', ',')
+      const eyeLabel =
+        status.eyeHeightM === 1.15
+          ? 'NBR 9050'
+          : status.eyeHeightM === 0.85
+            ? 'Inspeção baixa'
+            : 'Padrão'
+      walkBadgeEl.textContent = `🚶 PASSEIO 1ª PESSOA • ${eyeStr} m (${eyeLabel})`
+
       const sign = status.elevationM >= 0 ? '+' : ''
       walkElevEl.textContent = `Cota: ${sign}${status.elevationM.toFixed(2).replace('.', ',')} m`
+
+      eyeHeightBtns.forEach((btn) => {
+        const val = Number.parseFloat(btn.dataset.eyeHeight ?? '')
+        const active = Math.abs(val - status.eyeHeightM) < 0.02
+        btn.classList.toggle('is-active', active)
+        btn.setAttribute('aria-pressed', String(active))
+      })
+
+      laserToggleBtn.classList.toggle('is-active', status.laserActive)
+      laserToggleBtn.setAttribute('aria-pressed', String(status.laserActive))
+      xrayToggleBtn.classList.toggle('is-active', status.xrayActive)
+      xrayToggleBtn.setAttribute('aria-pressed', String(status.xrayActive))
+
+      const showLaser = isWalk && status.laserActive
+      laserReticleEl.hidden = !showLaser
+      if (showLaser) {
+        if (status.laserDistanceM !== null) {
+          const distStr = `${status.laserDistanceM.toFixed(2).replace('.', ',')} m`
+          const hitEl =
+            status.laserHitExpressID !== null && model
+              ? model.elements.find((el) => el.expressID === status.laserHitExpressID)
+              : null
+          const targetSuffix = hitEl ? ` • ${hitEl.ifcClass}` : ''
+          laserReadoutEl.textContent = `${distStr}${targetSuffix}`
+          laserReadoutEl.classList.add('has-hit')
+        } else {
+          laserReadoutEl.textContent = 'Sem superfície alvo'
+          laserReadoutEl.classList.remove('has-hit')
+        }
+      }
     },
     onElementSelected: (expressID) => {
       selectedExpressId = expressID
@@ -368,9 +456,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
       model && selectedExpressId !== null
         ? model.elements.find((item) => item.expressID === selectedExpressId) ?? null
         : null
-    const targetTag = selectedEl
-      ? `Elemento alvo: ${selectedEl.ifcClass} #${selectedEl.expressID} (${selectedEl.storey})`
-      : `Revisão ativa: ${activeRevision.documentCode} ${activeRevision.revLabel}`
+    const targetTag = pendingCameraSnapshot
+      ? `📍 Snapshot 3D: X ${pendingCameraSnapshot.x.toFixed(2)} · Y ${pendingCameraSnapshot.y.toFixed(2)} · Z ${pendingCameraSnapshot.z.toFixed(2)} (Olhos ${pendingCameraSnapshot.eyeHeightM.toFixed(2).replace('.', ',')} m)`
+      : selectedEl
+        ? `Elemento alvo: ${selectedEl.ifcClass} #${selectedEl.expressID} (${selectedEl.storey})`
+        : `Revisão ativa: ${activeRevision.documentCode} ${activeRevision.revLabel}`
 
     const listHtml = annotationsLoading
       ? `<p class="bim-ann-empty">Carregando apontamentos...</p>`
@@ -392,13 +482,22 @@ export function createBimView(options: BimViewOptions): BimViewController {
                     minute: '2-digit'
                   })
                 : ''
+              const camSnap = parseBimCameraSnapshot(a.layer_name)
+              const layerLineHtml = camSnap
+                ? `<div class="bim-ann-layer bim-ann-layer--3d">
+                     <span>📍 Vista 3D • X: ${camSnap.x.toFixed(2)} · Y: ${camSnap.y.toFixed(2)} · Z: ${camSnap.z.toFixed(2)}</span>
+                     <button type="button" class="bim-ann-goto-btn" data-goto-snap="${escapeHtml(a.layer_name ?? '')}">Ir para vista 3D ↗</button>
+                   </div>`
+                : a.layer_name
+                  ? `<div class="bim-ann-layer">Alvo: ${escapeHtml(a.layer_name)}</div>`
+                  : ''
               return `
                 <article class="bim-ann-card">
                   <div class="bim-ann-card__head">
                     <strong>${escapeHtml(a.author_name || 'Usuário')}</strong>
                     <span class="bim-ann-status bim-ann-status--${escapeHtml(a.status)}">${statusLabel}</span>
                   </div>
-                  ${a.layer_name ? `<div class="bim-ann-layer">Alvo: ${escapeHtml(a.layer_name)}</div>` : ''}
+                  ${layerLineHtml}
                   <p class="bim-ann-body">${escapeHtml(a.body)}</p>
                   <div class="bim-ann-meta">${escapeHtml(createdStr)}</div>
                 </article>
@@ -408,7 +507,14 @@ export function createBimView(options: BimViewOptions): BimViewController {
 
     sideContentEl.innerHTML = `
       <div class="bim-ann-panel">
-        <div class="bim-ann-context">${escapeHtml(targetTag)}</div>
+        <div class="bim-ann-context${pendingCameraSnapshot ? ' bim-ann-context--snap' : ''}">
+          <span>${escapeHtml(targetTag)}</span>
+          ${
+            pendingCameraSnapshot
+              ? `<button type="button" class="bim-ann-clear-snap" data-action="bim-clear-snap" title="Remover ângulo 3D capturado">×</button>`
+              : ''
+          }
+        </div>
         ${
           canCreate
             ? `
@@ -431,6 +537,24 @@ export function createBimView(options: BimViewOptions): BimViewController {
       </div>
     `
 
+    sideContentEl
+      .querySelector<HTMLButtonElement>('[data-action="bim-clear-snap"]')
+      ?.addEventListener('click', () => {
+        pendingCameraSnapshot = null
+        renderAnnotationsTab()
+      })
+
+    sideContentEl.querySelectorAll<HTMLButtonElement>('[data-goto-snap]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const snap = parseBimCameraSnapshot(btn.dataset.gotoSnap)
+        if (!snap) return
+        bimViewer.applyWalkCameraSnapshot(snap)
+        onStatusMessage?.(
+          `Câmera posicionada no ângulo salvo (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}).`
+        )
+      })
+    })
+
     const form = sideContentEl.querySelector<HTMLFormElement>('[data-role="bim-ann-form"]')
     const textarea = sideContentEl.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-body"]')
     const submitBtn = sideContentEl.querySelector<HTMLButtonElement>('[data-role="bim-ann-submit"]')
@@ -440,14 +564,22 @@ export function createBimView(options: BimViewOptions): BimViewController {
       if (!body || !activeRevision) return
       if (submitBtn) submitBtn.disabled = true
       setError('')
+      const snapToSave = pendingCameraSnapshot
       void (async () => {
         try {
           await createRevisionAnnotation(activeRevision.revisionId, {
             body,
-            layerName: selectedEl ? `${selectedEl.ifcClass} #${selectedEl.expressID}` : 'BIM-3D'
+            anchorX: snapToSave ? snapToSave.x : null,
+            anchorY: snapToSave ? snapToSave.z : null,
+            layerName: snapToSave
+              ? encodeBimCameraSnapshot(snapToSave)
+              : selectedEl
+                ? `${selectedEl.ifcClass} #${selectedEl.expressID}`
+                : 'BIM-3D'
           })
           annotationDraftPrefill = ''
-          setInfo('Apontamento BIM registrado com sucesso.')
+          pendingCameraSnapshot = null
+          setInfo('Apontamento BIM registrado com sucesso (ângulo 3D salvo).')
           onStatusMessage?.('Apontamento BIM registrado com sucesso.')
           await refreshRevisionAnnotations()
         } catch (err) {
@@ -950,7 +1082,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
         }
       } else {
         parsed = await parseIfcFile(file)
-        await bimViewer.loadMeshes(parsed.meshes)
+        const classByExpressId = new Map<number, string>()
+        for (const el of parsed.elements) {
+          classByExpressId.set(el.expressID, el.ifcClass)
+        }
+        await bimViewer.loadMeshes(parsed.meshes, classByExpressId)
       }
 
       model = parsed
@@ -1037,6 +1173,66 @@ export function createBimView(options: BimViewOptions): BimViewController {
     )
   })
 
+  eyeHeightBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = Number.parseFloat(btn.dataset.eyeHeight ?? '1.7')
+      const preset: BimEyeHeightPreset =
+        Math.abs(val - 0.85) < 0.05 ? 0.85 : Math.abs(val - 1.15) < 0.05 ? 1.15 : 1.7
+      bimViewer.setEyeHeight(preset)
+      const label =
+        preset === 1.15
+          ? '1,15 m (Cadeirante / NBR 9050)'
+          : preset === 0.85
+            ? '0,85 m (Inspeção baixa)'
+            : '1,70 m (Padrão)'
+      onStatusMessage?.(`Altura de visão ajustada para ${label}.`)
+    })
+  })
+
+  laserToggleBtn.addEventListener('click', () => {
+    const next = !currentLaserActive
+    bimViewer.setLaserMeasure(next)
+    onStatusMessage?.(
+      next
+        ? 'Trena Laser Central ativada — aponte o centro da tela para medir distâncias em tempo real.'
+        : 'Trena Laser Central desativada.'
+    )
+  })
+
+  xrayToggleBtn.addEventListener('click', () => {
+    const next = !currentXrayActive
+    bimViewer.setXrayMode(next)
+    onStatusMessage?.(
+      next
+        ? 'Modo Raio-X ativado (opacidade 25% nas paredes/estruturas para inspeção de tubulações).'
+        : 'Modo Raio-X desativado — opacidade original restaurada.'
+    )
+  })
+
+  annotateHereBtn.addEventListener('click', () => {
+    if (!model) return
+    const snap = bimViewer.getWalkCameraSnapshot()
+    pendingCameraSnapshot = snap
+    const eyeStr = snap.eyeHeightM.toFixed(2).replace('.', ',')
+    annotationDraftPrefill = `[Passeio 3D • X: ${snap.x.toFixed(2)} · Y: ${snap.y.toFixed(2)} · Z: ${snap.z.toFixed(2)} • Visão: ${eyeStr} m] `
+    sideTab = 'annotations'
+    renderSidePanel()
+    const input = sideContentEl.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-body"]')
+    if (input) {
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    }
+    if (!activeRevision) {
+      setInfo(
+        'Snapshot 3D capturado localmente. Para persistir apontamentos na obra, abra uma revisão BIM vinculada.'
+      )
+    } else {
+      onStatusMessage?.(
+        `Posição 3D capturada (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}). Descreva o apontamento no painel lateral.`
+      )
+    }
+  })
+
   const syncClip = (): void => {
     clipState = {
       enabled: clipEnabledEl.checked,
@@ -1083,6 +1279,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
       documents = ctx.documents ?? []
     },
     loadIfcFile: handleIfcFileSelected,
+    applyCameraSnapshotFromLayerName: (layerName) => {
+      const snap = parseBimCameraSnapshot(layerName)
+      if (!snap || !model) return false
+      bimViewer.applyWalkCameraSnapshot(snap)
+      sideTab = 'annotations'
+      renderSidePanel()
+      onStatusMessage?.(
+        `Vista 3D do apontamento restaurada (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}).`
+      )
+      return true
+    },
     setCanvasTheme: (theme) => {
       bimViewer.setCanvasTheme(theme)
     },

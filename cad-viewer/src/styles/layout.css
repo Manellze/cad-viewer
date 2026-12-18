@@ -12274,6 +12274,195 @@
   font-weight: 600;
 }
 
+.bim-eye-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  border-radius: var(--radius-sm);
+  background: rgba(5, 14, 28, 0.72);
+  overflow: hidden;
+}
+
+.bim-hud-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.24);
+  background: rgba(15, 32, 60, 0.72);
+  color: #dbeafe;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bim-eye-group .bim-hud-btn {
+  border: 0;
+  border-right: 1px solid rgba(147, 197, 253, 0.18);
+  border-radius: 0;
+  background: transparent;
+}
+
+.bim-eye-group .bim-hud-btn:last-child {
+  border-right: 0;
+}
+
+.bim-hud-btn:hover {
+  background: rgba(29, 99, 200, 0.34);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #ffffff;
+}
+
+.bim-hud-btn.is-active {
+  background: rgba(250, 204, 21, 0.2);
+  border-color: #facc15;
+  color: #fef08a;
+  box-shadow: inset 0 -2px 0 #facc15;
+}
+
+.bim-hud-btn--accent {
+  background: rgba(29, 99, 200, 0.36);
+  border-color: rgba(250, 204, 21, 0.68);
+  color: #ffffff;
+}
+
+.bim-hud-btn--accent:hover {
+  background: rgba(250, 204, 21, 0.24);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+/* Mira Central da Trena Laser 3D */
+.bim-laser-reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 14;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.bim-laser-reticle[hidden] {
+  display: none !important;
+}
+
+.bim-laser-reticle__cross {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bim-laser-reticle__h,
+.bim-laser-reticle__v {
+  position: absolute;
+  background: rgba(250, 204, 21, 0.9);
+  box-shadow: 0 0 6px rgba(4, 14, 30, 0.95);
+}
+
+.bim-laser-reticle__h {
+  width: 24px;
+  height: 1.5px;
+}
+
+.bim-laser-reticle__v {
+  width: 1.5px;
+  height: 24px;
+}
+
+.bim-laser-reticle__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #facc15;
+  box-shadow: 0 0 0 1.5px rgba(7, 18, 36, 0.95), 0 0 8px rgba(250, 204, 21, 0.85);
+  z-index: 1;
+}
+
+.bim-laser-reticle__readout {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(7, 18, 36, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(2, 8, 20, 0.55);
+}
+
+.bim-laser-reticle__readout.has-hit {
+  border-color: rgba(250, 204, 21, 0.78);
+  color: #fef08a;
+}
+
+/* Snapshot 3D na aba Apontamentos do BIM */
+.bim-ann-context--snap {
+  border-left: 3px solid #facc15;
+  background: rgba(250, 204, 21, 0.1);
+  color: #fef08a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bim-ann-clear-snap {
+  border: 0;
+  background: transparent;
+  color: #fef08a;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.bim-ann-layer--3d {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(29, 99, 200, 0.16);
+  border-left: 2.5px solid #facc15;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #dbeafe;
+}
+
+.bim-ann-goto-btn {
+  border: 1px solid rgba(250, 204, 21, 0.6);
+  background: rgba(250, 204, 21, 0.14);
+  color: #fef08a;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.bim-ann-goto-btn:hover {
+  background: #facc15;
+  color: #06101e;
+}
+
 /* ── Administração → Usuários: Convite via Google Auth (Blueprint Azul Dark) ── */
 .admin-users-toolbar-actions {
   display: inline-flex;
