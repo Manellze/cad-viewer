@@ -8,13 +8,16 @@ import { getAuthToken } from '../api/client'
 import { createKanbanTask, type KanbanPriority } from '../api/phase2Api'
 import {
   createRevisionAnnotation,
+  listObraMembers,
   listRevisionAnnotations,
+  updateAnnotationStatus,
   type ActiveRevisionContext,
   type AnnotationItem,
   type DisciplineItem,
-  type DocumentItem
+  type DocumentItem,
+  type ObraMemberItem
 } from '../api/revisionsApi'
-import { can, getPermissionDeniedReason } from '../auth/permissions'
+import { can, getPermissionDeniedReason, getPermissionUser } from '../auth/permissions'
 import {
   getPerformanceSettings,
   shouldUseHighPerformanceMode
@@ -23,6 +26,8 @@ import {
   createBimViewer,
   encodeBimCameraSnapshot,
   parseBimCameraSnapshot,
+  resolvePinPointFromSnapshot,
+  type BimAnnotationPin,
   type BimEyeHeightPreset,
   type BimViewPreset,
   type BimViewerController,
@@ -93,9 +98,14 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let model: ParsedIfcModel | null = null
   let activeRevision: ActiveRevisionContext | null = null
   let annotations: AnnotationItem[] = []
+  let localSessionAnnotations: AnnotationItem[] = []
+  let obraMembers: ObraMemberItem[] = []
   let annotationsLoading = false
   let annotationDraftPrefill = ''
   let pendingCameraSnapshot: BimWalkCameraSnapshot | null = null
+  let modalCameraSnapshot: BimWalkCameraSnapshot | null = null
+  let modalMentionIds: string[] = []
+  let activePinId: string | null = null
   let currentLaserActive = false
   let currentXrayActive = false
   let activeModelNotice = ''
@@ -276,6 +286,39 @@ export function createBimView(options: BimViewOptions): BimViewController {
             <div class="bim-laser-reticle__readout" data-role="bim-laser-readout">—</div>
           </div>
 
+          <!-- Modal Compacto Flutuante de Apontamento 3D (funciona também em Tela Cheia) -->
+          <div class="bim-ann-modal" data-role="bim-ann-modal" role="dialog" aria-modal="false" aria-label="Registrar Apontamento 3D" hidden>
+            <div class="bim-ann-modal__head">
+              <span class="bim-ann-modal__title">📍 APONTAMENTO 3D</span>
+              <span class="bim-ann-modal__badge" data-role="bim-ann-modal-badge">—</span>
+              <button type="button" class="bim-ann-modal__close" data-action="bim-ann-modal-close" aria-label="Fechar">×</button>
+            </div>
+            <form class="bim-ann-modal__form" data-role="bim-ann-modal-form">
+              <div class="bim-ann-modal__coords" data-role="bim-ann-modal-coords"></div>
+              <textarea
+                class="bim-ann-modal__textarea"
+                data-role="bim-ann-modal-text"
+                rows="3"
+                placeholder="Descreva a interferência ou apontamento (ex.: choque de tubulação com viga)..."
+                required
+              ></textarea>
+              <div class="bim-ann-modal__mention-row" data-role="bim-ann-modal-mention-row" hidden>
+                <select class="bim-fs-select bim-ann-modal__mention-select" data-role="bim-ann-modal-mention" aria-label="Mencionar usuário">
+                  <option value="">+ Mencionar @usuário (opcional)...</option>
+                </select>
+                <div class="bim-ann-modal__chips" data-role="bim-ann-modal-chips"></div>
+              </div>
+              <div class="bim-ann-modal__error" data-role="bim-ann-modal-error" hidden></div>
+              <div class="bim-ann-modal__footer">
+                <button type="button" class="bim-hud-btn" data-action="bim-ann-modal-close">Cancelar</button>
+                <button type="submit" class="bim-hud-btn bim-hud-btn--accent" data-role="bim-ann-modal-submit">Salvar Apontamento</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Popover Compacto ao Clicar em um Pino 3D (#1, #2...) -->
+          <div class="bim-pin-popover" data-role="bim-pin-popover" role="dialog" aria-label="Detalhes do Apontamento 3D" hidden></div>
+
           <!-- HUD Compacto Único do Passeio 1ª Pessoa (centralizado no rodapé) -->
           <div class="bim-walk-hud" data-role="bim-walk-hud" hidden>
             <div class="bim-walk-hud__top">
@@ -295,8 +338,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
                 👁 Raio-X (X)
               </button>
 
-              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z) e ângulo atual para registrar apontamento 3D">
-                📍 Apontamento
+              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-annotate-here" title="Capturar posição (X, Y, Z), alvo 3D e distância da trena (tecla N)">
+                📍 Apontamento (N)
               </button>
 
               <label class="bim-walk-hud__noclip" title="Atravessar Paredes (Noclip) — desativa colisão e gravidade">
@@ -316,6 +359,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
                   <div><strong>1 / 2 / C</strong> Alturas (1,70 / 1,15 / 0,85 m)</div>
                   <div><strong>M</strong> Trena Laser</div>
                   <div><strong>X</strong> Raio-X</div>
+                  <div><strong>N</strong> Apontamento Aqui</div>
                   <div><strong>2× Clique piso</strong> Teleportar</div>
                   <div><strong>Esc</strong> Voltar para Órbita 3D</div>
                 </div>
@@ -390,6 +434,20 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const fsInfoBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-info-btn"]')!
   const fsExitBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-exit"]')!
 
+  // Modal flutuante de criação e popover de pinos 3D
+  const viewportStageEl = root.querySelector<HTMLDivElement>('.bim-viewport-stage')!
+  const annModalEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal"]')!
+  const annModalBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-ann-modal-badge"]')!
+  const annModalCoordsEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal-coords"]')!
+  const annModalFormEl = root.querySelector<HTMLFormElement>('[data-role="bim-ann-modal-form"]')!
+  const annModalTextEl = root.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-modal-text"]')!
+  const annModalMentionRowEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal-mention-row"]')!
+  const annModalMentionSelectEl = root.querySelector<HTMLSelectElement>('[data-role="bim-ann-modal-mention"]')!
+  const annModalChipsEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal-chips"]')!
+  const annModalErrorEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal-error"]')!
+  const annModalSubmitBtn = root.querySelector<HTMLButtonElement>('[data-role="bim-ann-modal-submit"]')!
+  const pinPopoverEl = root.querySelector<HTMLDivElement>('[data-role="bim-pin-popover"]')!
+
   const setError = (msg: string): void => {
     errorEl.hidden = !msg
     errorEl.textContent = msg
@@ -438,8 +496,249 @@ export function createBimView(options: BimViewOptions): BimViewController {
     shortcutsBtn.setAttribute('aria-expanded', 'false')
   }
 
+  const getAllActiveAnnotations = (): AnnotationItem[] =>
+    activeRevision ? annotations : localSessionAnnotations
+
+  const getAnnotationNumberMap = (list: readonly AnnotationItem[]): Map<string, number> => {
+    const map = new Map<string, number>()
+    const ordered = [...list].sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+    )
+    ordered.forEach((item, index) => {
+      map.set(item.id, index + 1)
+    })
+    return map
+  }
+
+  const syncAnnotationPins = (): void => {
+    const list = getAllActiveAnnotations()
+    const numMap = getAnnotationNumberMap(list)
+    const pins: BimAnnotationPin[] = []
+    for (const ann of list) {
+      const snap = parseBimCameraSnapshot(ann.layer_name)
+      if (!snap) continue
+      const pt = resolvePinPointFromSnapshot(snap)
+      pins.push({
+        id: ann.id,
+        number: numMap.get(ann.id) ?? 1,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        status: ann.status
+      })
+    }
+    bimViewer.setAnnotationPins(pins)
+  }
+
+  const closePinPopover = (): void => {
+    activePinId = null
+    pinPopoverEl.hidden = true
+    pinPopoverEl.innerHTML = ''
+  }
+
+  const closeAnnModal = (): void => {
+    modalCameraSnapshot = null
+    modalMentionIds = []
+    annModalEl.hidden = true
+    annModalErrorEl.hidden = true
+    annModalErrorEl.textContent = ''
+  }
+
+  const renderModalMentionChips = (): void => {
+    const frag = document.createDocumentFragment()
+    for (const uid of modalMentionIds) {
+      const member = obraMembers.find((m) => m.id === uid)
+      if (!member) continue
+      const chip = document.createElement('span')
+      chip.className = 'bim-ann-modal__chip'
+      const label = document.createElement('span')
+      label.textContent = `@${member.name}`
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = '×'
+      btn.setAttribute('aria-label', `Remover menção ${member.name}`)
+      btn.addEventListener('click', () => {
+        modalMentionIds = modalMentionIds.filter((id) => id !== uid)
+        renderModalMentionChips()
+      })
+      chip.append(label, btn)
+      frag.appendChild(chip)
+    }
+    annModalChipsEl.replaceChildren(frag)
+  }
+
+  const openFloatingAnnotationModal = (): void => {
+    if (!model) return
+    closeFsPopovers()
+    closePinPopover()
+
+    const snap = bimViewer.getWalkCameraSnapshot()
+    modalCameraSnapshot = snap
+    modalMentionIds = []
+    annModalErrorEl.hidden = true
+    annModalErrorEl.textContent = ''
+
+    const hasServerContext = Boolean(activeRevision && getAuthToken())
+    const canWriteServer = hasServerContext && can('write_annotation')
+    annModalBadgeEl.textContent = hasServerContext
+      ? `${activeRevision!.documentCode} ${activeRevision!.revLabel}`
+      : 'Sessão local'
+
+    const laserTag =
+      typeof snap.laserDistanceM === 'number'
+        ? ` • 🎯 Trena: ${snap.laserDistanceM.toFixed(2).replace('.', ',')} m`
+        : ''
+    const eyeStr = snap.eyeHeightM.toFixed(2).replace('.', ',')
+    annModalCoordsEl.textContent = `Câmera: X ${snap.x.toFixed(2)} · Y ${snap.y.toFixed(2)} · Z ${snap.z.toFixed(2)} • Olhos ${eyeStr} m${laserTag}`
+
+    const laserPrefill =
+      typeof snap.laserDistanceM === 'number'
+        ? `[Trena: ${snap.laserDistanceM.toFixed(2).replace('.', ',')} m] `
+        : ''
+    annModalTextEl.value = laserPrefill
+
+    // Menções opcionais quando houver obra/revisão vinculada
+    const targetObraId = activeRevision?.obraId ?? activeObraId
+    if (canWriteServer && targetObraId) {
+      annModalMentionRowEl.hidden = false
+      if (obraMembers.length === 0) {
+        void listObraMembers(targetObraId)
+          .then((loaded) => {
+            obraMembers = loaded
+            annModalMentionSelectEl.innerHTML = [
+              '<option value="">+ Mencionar @usuário (opcional)...</option>',
+              ...obraMembers.map(
+                (m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.effectiveRole)})</option>`
+              )
+            ].join('')
+          })
+          .catch(() => {})
+      }
+    } else {
+      annModalMentionRowEl.hidden = true
+    }
+
+    renderModalMentionChips()
+    annModalSubmitBtn.disabled = hasServerContext && !canWriteServer
+    annModalSubmitBtn.textContent = hasServerContext
+      ? canWriteServer
+        ? 'Salvar Apontamento 3D'
+        : 'Sem permissão'
+      : 'Fixar Pino 3D (Local)'
+
+    annModalEl.hidden = false
+    window.requestAnimationFrame(() => {
+      annModalTextEl.focus()
+      annModalTextEl.setSelectionRange(annModalTextEl.value.length, annModalTextEl.value.length)
+    })
+  }
+
+  const openPinPopover = (pinId: string, screenPos?: { clientX: number; clientY: number }): void => {
+    const list = getAllActiveAnnotations()
+    const ann = list.find((a) => a.id === pinId)
+    if (!ann) {
+      closePinPopover()
+      return
+    }
+    closeFsPopovers()
+    closeAnnModal()
+
+    activePinId = pinId
+    const num = getAnnotationNumberMap(list).get(ann.id) ?? 1
+    const isResolved = ann.status === 'resolved'
+    const statusLabel = isResolved
+      ? 'RESOLVIDO'
+      : ann.status === 'in_progress'
+        ? 'EM ANDAMENTO'
+        : 'ABERTO'
+    const canResolve = !activeRevision || can('write_annotation')
+    const snap = parseBimCameraSnapshot(ann.layer_name)
+
+    pinPopoverEl.innerHTML = `
+      <div class="bim-pin-popover__head">
+        <span class="bim-pin-popover__num${isResolved ? ' is-resolved' : ''}">#${num}</span>
+        <strong class="bim-pin-popover__author">${escapeHtml(ann.author_name || 'Usuário')}</strong>
+        <span class="bim-ann-status bim-ann-status--${escapeHtml(ann.status)}">${statusLabel}</span>
+        <button type="button" class="bim-ann-modal__close" data-action="bim-pin-close" aria-label="Fechar">×</button>
+      </div>
+      <p class="bim-pin-popover__body">${escapeHtml(ann.body)}</p>
+      <div class="bim-pin-popover__actions">
+        ${
+          snap
+            ? `<button type="button" class="bim-hud-btn" data-action="bim-pin-goto">🎯 Ir para ângulo 3D</button>`
+            : ''
+        }
+        ${
+          canResolve
+            ? `<button type="button" class="bim-hud-btn ${isResolved ? '' : 'bim-hud-btn--accent'}" data-action="bim-pin-toggle-status">${isResolved ? 'Reabrir' : '✓ Resolver'}</button>`
+            : ''
+        }
+      </div>
+    `
+
+    // Posiciona próximo ao clique do pino sem vazar para fora do palco 3D
+    const stageRect = viewportStageEl.getBoundingClientRect()
+    const popWidth = 300
+    const popHeight = 165
+    let leftPx = Math.max(14, (stageRect.width - popWidth) / 2)
+    let topPx = Math.max(64, (stageRect.height - popHeight) / 2)
+    if (screenPos && stageRect.width > 0 && stageRect.height > 0) {
+      leftPx = Math.min(
+        Math.max(14, screenPos.clientX - stageRect.left + 14),
+        Math.max(14, stageRect.width - popWidth - 14)
+      )
+      topPx = Math.min(
+        Math.max(64, screenPos.clientY - stageRect.top - 24),
+        Math.max(64, stageRect.height - popHeight - 76)
+      )
+    }
+    pinPopoverEl.style.left = `${Math.round(leftPx)}px`
+    pinPopoverEl.style.top = `${Math.round(topPx)}px`
+    pinPopoverEl.hidden = false
+
+    pinPopoverEl.querySelector('[data-action="bim-pin-close"]')?.addEventListener('click', closePinPopover)
+    pinPopoverEl.querySelector('[data-action="bim-pin-goto"]')?.addEventListener('click', () => {
+      if (!snap) return
+      bimViewer.applyWalkCameraSnapshot(snap, true)
+      onStatusMessage?.(`Teleporte suave para o apontamento #${num}.`)
+    })
+    const toggleBtn = pinPopoverEl.querySelector<HTMLButtonElement>('[data-action="bim-pin-toggle-status"]')
+    toggleBtn?.addEventListener('click', () => {
+      const nextStatus: 'open' | 'resolved' = isResolved ? 'open' : 'resolved'
+      if (!activeRevision) {
+        localSessionAnnotations = localSessionAnnotations.map((item) =>
+          item.id === ann.id ? { ...item, status: nextStatus } : item
+        )
+        syncAnnotationPins()
+        if (sideTab === 'annotations') renderSidePanel()
+        openPinPopover(ann.id, screenPos)
+        return
+      }
+      toggleBtn.disabled = true
+      void (async () => {
+        try {
+          await updateAnnotationStatus(ann.id, nextStatus)
+          await refreshRevisionAnnotations()
+          setInfo(nextStatus === 'resolved' ? `Apontamento #${num} marcado como resolvido.` : `Apontamento #${num} reaberto.`)
+          if (activePinId === ann.id) {
+            openPinPopover(ann.id, screenPos)
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Falha ao atualizar status do apontamento.')
+          toggleBtn.disabled = false
+        }
+      })()
+    })
+  }
+
   const bimViewer: BimViewerController = createBimViewer({
     container: host3d,
+    onPinClicked: (pinId, screenPos) => {
+      openPinPopover(pinId, screenPos)
+    },
+    onAnnotateHereShortcut: () => {
+      openFloatingAnnotationModal()
+    },
     onWalkStatusChange: (status) => {
       const isWalk = status.mode === 'walk'
       currentLaserActive = status.laserActive
@@ -527,6 +826,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
       annotations = []
     } finally {
       annotationsLoading = false
+      syncAnnotationPins()
       if (sideTab === 'annotations') renderSidePanel()
     }
   }
@@ -589,12 +889,49 @@ export function createBimView(options: BimViewOptions): BimViewController {
   }
 
   function renderAnnotationsTab(): void {
+    const listToShow = getAllActiveAnnotations()
+    const numMap = getAnnotationNumberMap(listToShow)
+
     if (!activeRevision) {
-      sideContentEl.innerHTML = `
-        <div class="compare-empty-state">
-          <p>Este modelo foi aberto como arquivo local avulso. Abra uma revisão BIM vinculada a uma obra/pasta para registrar apontamentos com <code>@menção</code>.</p>
-        </div>
-      `
+      const localCardsHtml =
+        listToShow.length === 0
+          ? `<div class="compare-empty-state">
+               <p>Este modelo foi aberto como arquivo local avulso. Use <strong>📍 Apontamento (N)</strong> no Passeio 1ª Pessoa para criar pinos 3D nesta sessão, ou abra uma revisão BIM vinculada a uma obra para salvar no servidor com <code>@menção</code>.</p>
+             </div>`
+          : `<div class="bim-ann-list">
+              ${listToShow
+                .map((a) => {
+                  const num = numMap.get(a.id) ?? 1
+                  const isResolved = a.status === 'resolved'
+                  const camSnap = parseBimCameraSnapshot(a.layer_name)
+                  return `
+                    <article class="bim-ann-card">
+                      <div class="bim-ann-card__head">
+                        <strong>#${num} ${escapeHtml(a.author_name || 'Sessão local')}</strong>
+                        <span class="bim-ann-status bim-ann-status--${escapeHtml(a.status)}">${isResolved ? 'Resolvido' : 'Aberto'}</span>
+                      </div>
+                      ${
+                        camSnap
+                          ? `<div class="bim-ann-layer bim-ann-layer--3d">
+                               <span>📍 Pino 3D • X: ${camSnap.x.toFixed(2)} · Y: ${camSnap.y.toFixed(2)} · Z: ${camSnap.z.toFixed(2)}</span>
+                               <button type="button" class="bim-ann-goto-btn" data-goto-snap="${escapeHtml(a.layer_name ?? '')}">Ir para vista 3D ↗</button>
+                             </div>`
+                          : ''
+                      }
+                      <p class="bim-ann-body">${escapeHtml(a.body)}</p>
+                    </article>
+                  `
+                })
+                .join('')}
+            </div>`
+      sideContentEl.innerHTML = localCardsHtml
+      sideContentEl.querySelectorAll<HTMLButtonElement>('[data-goto-snap]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const snap = parseBimCameraSnapshot(btn.dataset.gotoSnap)
+          if (!snap) return
+          bimViewer.applyWalkCameraSnapshot(snap, true)
+        })
+      })
       return
     }
 
@@ -615,12 +952,13 @@ export function createBimView(options: BimViewOptions): BimViewController {
         ? `<p class="bim-ann-empty">Nenhum apontamento registrado nesta revisão BIM.</p>`
         : annotations
             .map((a) => {
-              const statusLabel =
-                a.status === 'resolved'
-                  ? 'Resolvido'
-                  : a.status === 'in_progress'
-                    ? 'Em andamento'
-                    : 'Aberto'
+              const num = numMap.get(a.id) ?? 1
+              const isResolved = a.status === 'resolved'
+              const statusLabel = isResolved
+                ? 'Resolvido'
+                : a.status === 'in_progress'
+                  ? 'Em andamento'
+                  : 'Aberto'
               const createdStr = a.created_at
                 ? new Date(a.created_at).toLocaleString('pt-BR', {
                     day: '2-digit',
@@ -632,7 +970,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
               const camSnap = parseBimCameraSnapshot(a.layer_name)
               const layerLineHtml = camSnap
                 ? `<div class="bim-ann-layer bim-ann-layer--3d">
-                     <span>📍 Vista 3D • X: ${camSnap.x.toFixed(2)} · Y: ${camSnap.y.toFixed(2)} · Z: ${camSnap.z.toFixed(2)}</span>
+                     <span>📍 Pino #${num} • X: ${camSnap.x.toFixed(2)} · Y: ${camSnap.y.toFixed(2)} · Z: ${camSnap.z.toFixed(2)}</span>
                      <button type="button" class="bim-ann-goto-btn" data-goto-snap="${escapeHtml(a.layer_name ?? '')}">Ir para vista 3D ↗</button>
                    </div>`
                 : a.layer_name
@@ -641,12 +979,19 @@ export function createBimView(options: BimViewOptions): BimViewController {
               return `
                 <article class="bim-ann-card">
                   <div class="bim-ann-card__head">
-                    <strong>${escapeHtml(a.author_name || 'Usuário')}</strong>
+                    <strong>#${num} ${escapeHtml(a.author_name || 'Usuário')}</strong>
                     <span class="bim-ann-status bim-ann-status--${escapeHtml(a.status)}">${statusLabel}</span>
                   </div>
                   ${layerLineHtml}
                   <p class="bim-ann-body">${escapeHtml(a.body)}</p>
-                  <div class="bim-ann-meta">${escapeHtml(createdStr)}</div>
+                  <div class="bim-ann-meta bim-ann-meta--row">
+                    <span>${escapeHtml(createdStr)}</span>
+                    ${
+                      canCreate
+                        ? `<button type="button" class="bim-ann-resolve-link" data-resolve-ann-id="${escapeHtml(a.id)}" data-next-status="${isResolved ? 'open' : 'resolved'}">${isResolved ? 'Reabrir' : '✓ Resolver'}</button>`
+                        : ''
+                    }
+                  </div>
                 </article>
               `
             })
@@ -695,10 +1040,28 @@ export function createBimView(options: BimViewOptions): BimViewController {
       btn.addEventListener('click', () => {
         const snap = parseBimCameraSnapshot(btn.dataset.gotoSnap)
         if (!snap) return
-        bimViewer.applyWalkCameraSnapshot(snap)
+        bimViewer.applyWalkCameraSnapshot(snap, true)
         onStatusMessage?.(
-          `Câmera posicionada no ângulo salvo (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}).`
+          `Câmera posicionada suavemente no ângulo salvo (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}).`
         )
+      })
+    })
+
+    sideContentEl.querySelectorAll<HTMLButtonElement>('[data-resolve-ann-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const annId = btn.dataset.resolveAnnId ?? ''
+        const nextStatus = btn.dataset.nextStatus === 'open' ? 'open' : 'resolved'
+        if (!annId) return
+        btn.disabled = true
+        void (async () => {
+          try {
+            await updateAnnotationStatus(annId, nextStatus)
+            await refreshRevisionAnnotations()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Falha ao atualizar status do apontamento.')
+            btn.disabled = false
+          }
+        })()
       })
     })
 
@@ -1167,9 +1530,14 @@ export function createBimView(options: BimViewOptions): BimViewController {
   ): Promise<void> {
     setError('')
     setInfo('')
+    closeAnnModal()
+    closePinPopover()
     activeRevision = revisionContext
     annotations = []
+    localSessionAnnotations = []
+    obraMembers = []
     annotationDraftPrefill = ''
+    pendingCameraSnapshot = null
     showBusy(
       'Carregando modelo 3D / BIM',
       shouldUseHighPerformanceMode(file.size)
@@ -1356,6 +1724,13 @@ export function createBimView(options: BimViewOptions): BimViewController {
     if (!targetEl?.closest('.bim-fs-dropdown') && !targetEl?.closest('.bim-shortcuts-wrap')) {
       closeFsPopovers()
     }
+    if (
+      activePinId &&
+      !targetEl?.closest('.bim-pin-popover') &&
+      !targetEl?.closest('.bim-webgl-canvas')
+    ) {
+      closePinPopover()
+    }
   }
   document.addEventListener('click', handleGlobalDocClick)
 
@@ -1410,31 +1785,84 @@ export function createBimView(options: BimViewOptions): BimViewController {
   })
 
   annotateHereBtn.addEventListener('click', () => {
-    if (!model) return
-    const snap = bimViewer.getWalkCameraSnapshot()
-    pendingCameraSnapshot = snap
-    const eyeStr = snap.eyeHeightM.toFixed(2).replace('.', ',')
-    annotationDraftPrefill = `[Passeio 3D • X: ${snap.x.toFixed(2)} · Y: ${snap.y.toFixed(2)} · Z: ${snap.z.toFixed(2)} • Visão: ${eyeStr} m] `
-    sideTab = 'annotations'
-    // Sai da tela cheia automaticamente para exibir o painel lateral de Apontamentos preenchido
-    options.onExitFullscreen?.()
-    renderSidePanel()
-    window.requestAnimationFrame(() => {
-      const input = sideContentEl.querySelector<HTMLTextAreaElement>('[data-role="bim-ann-body"]')
-      if (input) {
-        input.focus()
-        input.setSelectionRange(input.value.length, input.value.length)
-      }
-    })
-    if (!activeRevision) {
-      setInfo(
-        'Snapshot 3D capturado localmente. Para persistir apontamentos na obra, abra uma revisão BIM vinculada.'
-      )
-    } else {
-      onStatusMessage?.(
-        `Posição 3D capturada (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}). Descreva o apontamento no painel lateral.`
-      )
+    openFloatingAnnotationModal()
+  })
+
+  annModalEl.querySelectorAll<HTMLButtonElement>('[data-action="bim-ann-modal-close"]').forEach((btn) => {
+    btn.addEventListener('click', closeAnnModal)
+  })
+
+  annModalMentionSelectEl.addEventListener('change', () => {
+    const uid = annModalMentionSelectEl.value
+    annModalMentionSelectEl.value = ''
+    if (!uid) return
+    if (!modalMentionIds.includes(uid)) {
+      modalMentionIds = [...modalMentionIds, uid]
+      renderModalMentionChips()
     }
+  })
+
+  annModalFormEl.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const body = annModalTextEl.value.trim()
+    if (!body) {
+      annModalErrorEl.hidden = false
+      annModalErrorEl.textContent = 'Descreva o apontamento antes de salvar.'
+      return
+    }
+    const snap = modalCameraSnapshot ?? bimViewer.getWalkCameraSnapshot()
+    const encodedSnap = encodeBimCameraSnapshot(snap)
+    annModalErrorEl.hidden = true
+
+    if (!activeRevision || !getAuthToken()) {
+      const user = getPermissionUser()
+      const localItem: AnnotationItem = {
+        id: `local-bim-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        revision_id: 'local',
+        author_id: user?.id ?? 'local',
+        author_name: user?.name ?? 'Inspeção Local',
+        body,
+        anchor_x: snap.x,
+        anchor_y: snap.z,
+        layer_name: encodedSnap,
+        status: 'open',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        mentions: []
+      }
+      localSessionAnnotations = [localItem, ...localSessionAnnotations]
+      closeAnnModal()
+      syncAnnotationPins()
+      if (sideTab === 'annotations') renderSidePanel()
+      setInfo(`Pino 3D #${localSessionAnnotations.length} fixado na cena (sessão local).`)
+      return
+    }
+
+    annModalSubmitBtn.disabled = true
+    annModalSubmitBtn.textContent = 'Salvando...'
+    void (async () => {
+      try {
+        await createRevisionAnnotation(activeRevision!.revisionId, {
+          body,
+          anchorX: snap.x,
+          anchorY: snap.z,
+          layerName: encodedSnap,
+          mentionedUserIds: modalMentionIds
+        })
+        closeAnnModal()
+        await refreshRevisionAnnotations()
+        const msg = 'Apontamento 3D registrado com pino na cena e ângulo de câmera salvo.'
+        setInfo(msg)
+        onStatusMessage?.(msg)
+      } catch (err) {
+        annModalErrorEl.hidden = false
+        annModalErrorEl.textContent =
+          err instanceof Error ? err.message : 'Falha ao salvar apontamento 3D.'
+      } finally {
+        annModalSubmitBtn.disabled = false
+        annModalSubmitBtn.textContent = 'Salvar Apontamento 3D'
+      }
+    })()
   })
 
   const applyClipUiState = (next: ClipPlaneState): void => {
@@ -1515,7 +1943,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
     applyCameraSnapshotFromLayerName: (layerName) => {
       const snap = parseBimCameraSnapshot(layerName)
       if (!snap || !model) return false
-      bimViewer.applyWalkCameraSnapshot(snap)
+      bimViewer.applyWalkCameraSnapshot(snap, true)
       sideTab = 'annotations'
       renderSidePanel()
       onStatusMessage?.(

@@ -24,6 +24,19 @@ export interface BimWalkCameraSnapshot {
   yaw: number
   pitch: number
   eyeHeightM: BimEyeHeightPreset
+  hitX?: number | null
+  hitY?: number | null
+  hitZ?: number | null
+  laserDistanceM?: number | null
+}
+
+export interface BimAnnotationPin {
+  id: string
+  number: number
+  x: number
+  y: number
+  z: number
+  status: 'open' | 'in_progress' | 'resolved'
 }
 
 export interface BimWalkStatus {
@@ -39,7 +52,18 @@ export interface BimWalkStatus {
 
 export function encodeBimCameraSnapshot(snap: BimWalkCameraSnapshot): string {
   const f = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : '0')
-  return `BIM3D:${f(snap.x)},${f(snap.y)},${f(snap.z)},${f(snap.yaw)},${f(snap.pitch)},${snap.eyeHeightM.toFixed(2)}`
+  const base = `BIM3D:${f(snap.x)},${f(snap.y)},${f(snap.z)},${f(snap.yaw)},${f(snap.pitch)},${snap.eyeHeightM.toFixed(2)}`
+  if (
+    typeof snap.hitX === 'number' &&
+    typeof snap.hitY === 'number' &&
+    typeof snap.hitZ === 'number' &&
+    Number.isFinite(snap.hitX) &&
+    Number.isFinite(snap.hitY) &&
+    Number.isFinite(snap.hitZ)
+  ) {
+    return `${base},${f(snap.hitX)},${f(snap.hitY)},${f(snap.hitZ)}`
+  }
+  return base
 }
 
 export function parseBimCameraSnapshot(
@@ -57,13 +81,43 @@ export function parseBimCameraSnapshot(
       : rawEye !== undefined && Math.abs(rawEye - 1.15) < 0.08
         ? 1.15
         : 1.7
+  const hasHit =
+    parts.length >= 9 &&
+    Number.isFinite(parts[6]) &&
+    Number.isFinite(parts[7]) &&
+    Number.isFinite(parts[8])
   return {
     x: parts[0],
     y: parts[1],
     z: parts[2],
     yaw: parts[3],
     pitch: Math.max(-1.42, Math.min(1.42, parts[4])),
-    eyeHeightM
+    eyeHeightM,
+    hitX: hasHit ? parts[6] : null,
+    hitY: hasHit ? parts[7] : null,
+    hitZ: hasHit ? parts[8] : null
+  }
+}
+
+export function resolvePinPointFromSnapshot(
+  snap: BimWalkCameraSnapshot
+): { x: number; y: number; z: number } {
+  if (
+    typeof snap.hitX === 'number' &&
+    typeof snap.hitY === 'number' &&
+    typeof snap.hitZ === 'number' &&
+    Number.isFinite(snap.hitX) &&
+    Number.isFinite(snap.hitY) &&
+    Number.isFinite(snap.hitZ)
+  ) {
+    return { x: snap.hitX, y: snap.hitY, z: snap.hitZ }
+  }
+  const dist = 2.0
+  const cosPitch = Math.cos(snap.pitch)
+  return {
+    x: Math.round((snap.x - Math.sin(snap.yaw) * cosPitch * dist) * 1000) / 1000,
+    y: Math.round((snap.y + Math.sin(snap.pitch) * dist) * 1000) / 1000,
+    z: Math.round((snap.z - Math.cos(snap.yaw) * cosPitch * dist) * 1000) / 1000
   }
 }
 
@@ -78,6 +132,8 @@ export interface BimViewerOptions {
   container: HTMLElement
   onElementSelected?: (expressID: number | null) => void
   onWalkStatusChange?: (status: BimWalkStatus) => void
+  onPinClicked?: (pinId: string, screenPos: { clientX: number; clientY: number }) => void
+  onAnnotateHereShortcut?: () => void
 }
 
 export interface LoadedGltfSummary {
@@ -98,7 +154,8 @@ export interface BimViewerController {
   setLaserMeasure: (enabled: boolean) => void
   setXrayMode: (enabled: boolean) => void
   getWalkCameraSnapshot: () => BimWalkCameraSnapshot
-  applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot) => void
+  applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot, animate?: boolean) => void
+  setAnnotationPins: (pins: BimAnnotationPin[]) => void
   setNoclip: (enabled: boolean) => void
   setClipState: (state: ClipPlaneState) => void
   setCanvasTheme: (theme: 'dark' | 'light') => void
@@ -258,7 +315,7 @@ function mergeIfcGeometryParts(
 }
 
 export function createBimViewer(options: BimViewerOptions): BimViewerController {
-  const { container, onElementSelected, onWalkStatusChange } = options
+  const { container, onElementSelected, onWalkStatusChange, onPinClicked, onAnnotateHereShortcut } = options
 
   const HUMAN_EYE_HEIGHT_M = 1.7
   const ORBIT_FOV = 45
@@ -271,6 +328,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let camera: ThreeTypes.PerspectiveCamera | null = null
   let modelGroup: ThreeTypes.Group | null = null
   let batchedGroup: ThreeTypes.Group | null = null
+  let pinsGroup: ThreeTypes.Group | null = null
   let gridHelper: ThreeTypes.GridHelper | null = null
   let clipPlane: ThreeTypes.Plane | null = null
   let clipPlaneHelper: ThreeTypes.Mesh | null = null
@@ -278,6 +336,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   let meshEntries: MeshEntry[] = []
   let batchedEntries: BatchedMeshEntry[] = []
+  let pinDisposables: Array<{
+    texture: ThreeTypes.CanvasTexture
+    spriteMat: ThreeTypes.SpriteMaterial
+    dotGeo: ThreeTypes.SphereGeometry
+    dotMat: ThreeTypes.MeshBasicMaterial
+  }> = []
+  let pendingPins: BimAnnotationPin[] = []
   let isHighlightActive = false
   let bboxMin = { x: -5, y: 0, z: -5 }
   let bboxMax = { x: 5, y: 5, z: 5 }
@@ -333,6 +398,22 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     startTime: number
     durationMs: number
   } | null = null
+  let cameraFlyAnim: {
+    startX: number
+    startY: number
+    startZ: number
+    startYaw: number
+    startPitch: number
+    startEye: number
+    endX: number
+    endY: number
+    endZ: number
+    endYaw: number
+    endPitch: number
+    endEye: BimEyeHeightPreset
+    startTime: number
+    durationMs: number
+  } | null = null
   let lastReportedElevation = Number.NaN
   let lastReportedLaserDist: number | null = null
   let lastReportedLaserId: number | null = null
@@ -367,18 +448,15 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     })
   }
 
-  function updateLaserMeasurement(): void {
-    if (!laserActive || navMode !== 'walk' || !THREE || !raycaster || !camera || meshEntries.length === 0) {
-      lastLaserDistanceM = null
-      lastLaserHitExpressID = null
-      return
-    }
+  function computeCenterHit(): {
+    distanceM: number
+    expressID: number | null
+    point: { x: number; y: number; z: number }
+  } | null {
+    if (!THREE || !raycaster || !camera || meshEntries.length === 0) return null
     const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
-    if (visibleMeshes.length === 0) {
-      lastLaserDistanceM = null
-      lastLaserHitExpressID = null
-      return
-    }
+    if (visibleMeshes.length === 0) return null
+    camera.updateMatrixWorld(true)
     raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
     raycaster.near = 0.05
     raycaster.far = 300
@@ -391,13 +469,137 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         continue
       }
       const entry = meshEntries.find((m) => m.mesh === hit.object)
-      lastLaserDistanceM = Math.round(hit.distance * 100) / 100
-      lastLaserHitExpressID = entry?.expressID ?? null
+      return {
+        distanceM: Math.round(hit.distance * 100) / 100,
+        expressID: entry?.expressID ?? null,
+        point: {
+          x: Math.round(hit.point.x * 1000) / 1000,
+          y: Math.round(hit.point.y * 1000) / 1000,
+          z: Math.round(hit.point.z * 1000) / 1000
+        }
+      }
+    }
+    return null
+  }
+
+  function updateLaserMeasurement(): void {
+    if (!laserActive || navMode !== 'walk') {
+      lastLaserDistanceM = null
+      lastLaserHitExpressID = null
+      return
+    }
+    const hit = computeCenterHit()
+    if (hit) {
+      lastLaserDistanceM = hit.distanceM
+      lastLaserHitExpressID = hit.expressID
+    } else {
+      lastLaserDistanceM = null
+      lastLaserHitExpressID = null
+    }
+  }
+
+  function createPinBadgeTexture(
+    threeMod: ThreeModule,
+    num: number,
+    status: 'open' | 'in_progress' | 'resolved'
+  ): ThreeTypes.CanvasTexture {
+    const size = 96
+    const c = document.createElement('canvas')
+    c.width = size
+    c.height = size
+    const ctx = c.getContext('2d')!
+    const isResolved = status === 'resolved'
+    const bg = isResolved ? '#4ade80' : '#facc15'
+    const fg = '#06101e'
+
+    // Halo discreto
+    ctx.beginPath()
+    ctx.arc(size / 2, size / 2, 42, 0, Math.PI * 2)
+    ctx.fillStyle = isResolved ? 'rgba(74, 222, 128, 0.28)' : 'rgba(250, 204, 21, 0.28)'
+    ctx.fill()
+
+    // Círculo principal
+    ctx.beginPath()
+    ctx.arc(size / 2, size / 2, 34, 0, Math.PI * 2)
+    ctx.fillStyle = bg
+    ctx.fill()
+    ctx.lineWidth = 5
+    ctx.strokeStyle = '#06101e'
+    ctx.stroke()
+
+    // Número (#1, #2...)
+    ctx.fillStyle = fg
+    ctx.font = '800 30px "JetBrains Mono", Consolas, monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(`#${num}`, size / 2, size / 2 + 1)
+
+    const tex = new threeMod.CanvasTexture(c)
+    tex.needsUpdate = true
+    return tex
+  }
+
+  function clearPins(): void {
+    if (pinsGroup) {
+      while (pinsGroup.children.length > 0) {
+        pinsGroup.remove(pinsGroup.children[0])
+      }
+    }
+    for (const res of pinDisposables) {
+      res.texture.dispose()
+      res.spriteMat.dispose()
+      res.dotGeo.dispose()
+      res.dotMat.dispose()
+    }
+    pinDisposables = []
+  }
+
+  function rebuildPins(): void {
+    clearPins()
+    if (!THREE || !pinsGroup || pendingPins.length === 0) {
+      renderOnce()
       return
     }
 
-    lastLaserDistanceM = null
-    lastLaserHitExpressID = null
+    for (const pin of pendingPins) {
+      const isResolved = pin.status === 'resolved'
+      const colorHex = isResolved ? 0x4ade80 : 0xfacc15
+
+      const dotGeo = new THREE.SphereGeometry(0.06, 12, 12)
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        depthTest: false
+      })
+      const dot = new THREE.Mesh(dotGeo, dotMat)
+      dot.position.set(pin.x, pin.y, pin.z)
+      dot.renderOrder = 24
+      dot.userData.pinId = pin.id
+      pinsGroup.add(dot)
+
+      const texture = createPinBadgeTexture(THREE, pin.number, pin.status)
+      const spriteMat = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false
+      })
+      const sprite = new THREE.Sprite(spriteMat)
+      sprite.position.set(pin.x, pin.y + 0.26, pin.z)
+      sprite.scale.set(0.36, 0.36, 1)
+      sprite.renderOrder = 25
+      sprite.userData.pinId = pin.id
+      pinsGroup.add(sprite)
+
+      pinDisposables.push({ texture, spriteMat, dotGeo, dotMat })
+    }
+
+    pinsGroup.updateMatrixWorld(true)
+    renderOnce()
+  }
+
+  function setAnnotationPins(pins: BimAnnotationPin[]): void {
+    pendingPins = pins.map((p) => ({ ...p }))
+    rebuildPins()
   }
 
   function applyXrayMaterials(): void {
@@ -493,49 +695,114 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function getWalkCameraSnapshot(): BimWalkCameraSnapshot {
-    if (navMode === 'walk') {
-      return {
-        x: Math.round(walkPos.x * 1000) / 1000,
-        y: Math.round(walkPos.y * 1000) / 1000,
-        z: Math.round(walkPos.z * 1000) / 1000,
-        yaw: Math.round(walkYaw * 1000) / 1000,
-        pitch: Math.round(walkPitch * 1000) / 1000,
-        eyeHeightM: targetEyeHeightM
-      }
+    const centerHit = computeCenterHit()
+    const basePos =
+      navMode === 'walk'
+        ? { x: walkPos.x, y: walkPos.y, z: walkPos.z }
+        : camera
+          ? { x: camera.position.x, y: camera.position.y, z: camera.position.z }
+          : { x: walkPos.x, y: walkPos.y, z: walkPos.z }
+
+    let snapYaw = walkYaw
+    let snapPitch = walkPitch
+    if (navMode !== 'walk') {
+      const dx = target.x - basePos.x
+      const dy = target.y - basePos.y
+      const dz = target.z - basePos.z
+      const horiz = Math.hypot(dx, dz) || 1
+      snapYaw = Math.atan2(-dx, -dz)
+      snapPitch = Math.max(-1.42, Math.min(1.42, Math.atan2(dy, horiz)))
     }
-    const pos = camera ? camera.position : { x: walkPos.x, y: walkPos.y, z: walkPos.z }
-    const dx = target.x - pos.x
-    const dy = target.y - pos.y
-    const dz = target.z - pos.z
-    const horiz = Math.hypot(dx, dz) || 1
-    const derivedYaw = Math.atan2(-dx, -dz)
-    const derivedPitch = Math.max(-1.42, Math.min(1.42, Math.atan2(dy, horiz)))
-    return {
-      x: Math.round(pos.x * 1000) / 1000,
-      y: Math.round(pos.y * 1000) / 1000,
-      z: Math.round(pos.z * 1000) / 1000,
-      yaw: Math.round(derivedYaw * 1000) / 1000,
-      pitch: Math.round(derivedPitch * 1000) / 1000,
+
+    const fallbackFront = resolvePinPointFromSnapshot({
+      x: basePos.x,
+      y: basePos.y,
+      z: basePos.z,
+      yaw: snapYaw,
+      pitch: snapPitch,
       eyeHeightM: targetEyeHeightM
+    })
+    const pinPt = centerHit?.point ?? fallbackFront
+
+    return {
+      x: Math.round(basePos.x * 1000) / 1000,
+      y: Math.round(basePos.y * 1000) / 1000,
+      z: Math.round(basePos.z * 1000) / 1000,
+      yaw: Math.round(snapYaw * 1000) / 1000,
+      pitch: Math.round(snapPitch * 1000) / 1000,
+      eyeHeightM: targetEyeHeightM,
+      hitX: pinPt.x,
+      hitY: pinPt.y,
+      hitZ: pinPt.z,
+      laserDistanceM: laserActive ? (centerHit?.distanceM ?? lastLaserDistanceM) : null
     }
   }
 
-  function applyWalkCameraSnapshot(snapshot: BimWalkCameraSnapshot): void {
+  function normalizeAngleDelta(fromRad: number, toRad: number): number {
+    return Math.atan2(Math.sin(toRad - fromRad), Math.cos(toRad - fromRad))
+  }
+
+  function applyWalkCameraSnapshot(snapshot: BimWalkCameraSnapshot, animate = true): void {
+    const wasOrbit = navMode !== 'walk'
+    const startSnap = getWalkCameraSnapshot()
+
     navMode = 'walk'
     pressedKeys.clear()
     teleportAnim = null
     heightAnim = null
+    cameraFlyAnim = null
     stopWalkLoop()
+
+    const clampedPitch = Math.max(-1.42, Math.min(1.42, snapshot.pitch))
     targetEyeHeightM = snapshot.eyeHeightM
-    currentEyeHeightM = snapshot.eyeHeightM
-    walkPos = { x: snapshot.x, y: snapshot.y, z: snapshot.z }
-    walkYaw = snapshot.yaw
-    walkPitch = Math.max(-1.42, Math.min(1.42, snapshot.pitch))
+
     if (camera) {
       camera.fov = WALK_FOV
     }
+
+    const dist = Math.hypot(
+      snapshot.x - startSnap.x,
+      snapshot.y - startSnap.y,
+      snapshot.z - startSnap.z
+    )
+    const angDiff =
+      Math.abs(normalizeAngleDelta(startSnap.yaw, snapshot.yaw)) +
+      Math.abs(clampedPitch - startSnap.pitch)
+
+    if (!animate || (!wasOrbit && dist < 0.05 && angDiff < 0.02)) {
+      currentEyeHeightM = snapshot.eyeHeightM
+      walkPos = { x: snapshot.x, y: snapshot.y, z: snapshot.z }
+      walkYaw = snapshot.yaw
+      walkPitch = clampedPitch
+      updateWalkCamera()
+      emitWalkStatus(true)
+      return
+    }
+
+    walkPos = { x: startSnap.x, y: startSnap.y, z: startSnap.z }
+    walkYaw = startSnap.yaw
+    walkPitch = startSnap.pitch
+    currentEyeHeightM = startSnap.eyeHeightM
+
+    cameraFlyAnim = {
+      startX: startSnap.x,
+      startY: startSnap.y,
+      startZ: startSnap.z,
+      startYaw: startSnap.yaw,
+      startPitch: startSnap.pitch,
+      startEye: startSnap.eyeHeightM,
+      endX: snapshot.x,
+      endY: snapshot.y,
+      endZ: snapshot.z,
+      endYaw: startSnap.yaw + normalizeAngleDelta(startSnap.yaw, snapshot.yaw),
+      endPitch: clampedPitch,
+      endEye: snapshot.eyeHeightM,
+      startTime: performance.now(),
+      durationMs: 420
+    }
     updateWalkCamera()
     emitWalkStatus(true)
+    ensureWalkLoop()
   }
 
   function updateWalkCamera(): void {
@@ -623,7 +890,21 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
       let changed = false
 
-      if (heightAnim) {
+      if (cameraFlyAnim) {
+        const rawF = Math.min(1, (now - cameraFlyAnim.startTime) / cameraFlyAnim.durationMs)
+        const easeF = 1 - Math.pow(1 - rawF, 3)
+        walkPos.x = cameraFlyAnim.startX + (cameraFlyAnim.endX - cameraFlyAnim.startX) * easeF
+        walkPos.y = cameraFlyAnim.startY + (cameraFlyAnim.endY - cameraFlyAnim.startY) * easeF
+        walkPos.z = cameraFlyAnim.startZ + (cameraFlyAnim.endZ - cameraFlyAnim.startZ) * easeF
+        walkYaw = cameraFlyAnim.startYaw + (cameraFlyAnim.endYaw - cameraFlyAnim.startYaw) * easeF
+        walkPitch = cameraFlyAnim.startPitch + (cameraFlyAnim.endPitch - cameraFlyAnim.startPitch) * easeF
+        currentEyeHeightM = cameraFlyAnim.startEye + (cameraFlyAnim.endEye - cameraFlyAnim.startEye) * easeF
+        changed = true
+        if (rawF >= 1) {
+          currentEyeHeightM = cameraFlyAnim.endEye
+          cameraFlyAnim = null
+        }
+      } else if (heightAnim) {
         const rawH = Math.min(1, (now - heightAnim.startTime) / heightAnim.durationMs)
         const easeH = 1 - Math.pow(1 - rawH, 3)
         currentEyeHeightM = heightAnim.startEye + (heightAnim.endEye - heightAnim.startEye) * easeH
@@ -704,7 +985,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         updateWalkCamera()
       }
 
-      if (teleportAnim !== null || heightAnim !== null || pressedKeys.size > 0) {
+      if (teleportAnim !== null || heightAnim !== null || cameraFlyAnim !== null || pressedKeys.size > 0) {
         walkLoopRafId = window.requestAnimationFrame(tick)
       }
     }
@@ -912,6 +1193,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     batchedGroup.visible = false
     scene.add(batchedGroup)
 
+    pinsGroup = new THREE.Group()
+    scene.add(pinsGroup)
+    rebuildPins()
+
     clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 10)
     const helperGeom = new THREE.PlaneGeometry(1, 1)
     const helperMat = new THREE.MeshBasicMaterial({
@@ -1041,11 +1326,17 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       setXrayMode(!xrayActive)
       return
     }
+    if (e.code === 'KeyN' && !e.repeat) {
+      e.preventDefault()
+      onAnnotateHereShortcut?.()
+      return
+    }
     if (WALK_CONTROL_KEYS.has(e.code)) {
       if (e.code.startsWith('Arrow') || e.code === 'PageUp' || e.code === 'PageDown') {
         e.preventDefault()
       }
       teleportAnim = null
+      cameraFlyAnim = null
       pressedKeys.add(e.code)
       ensureWalkLoop()
     }
@@ -1156,26 +1447,41 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     dragMode = 'none'
     schedulePixelRatioRestore()
 
-    if (wasOrbitClick && renderer && camera && raycaster && THREE && meshEntries.length > 0) {
+    if (wasOrbitClick && renderer && camera && raycaster && THREE) {
       const rect = renderer.domElement.getBoundingClientRect()
       const ndc = new THREE.Vector2(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       )
       raycaster.setFromCamera(ndc, camera)
-      const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
-      const hits = raycaster.intersectObjects(visibleMeshes, false)
-      if (hits.length > 0) {
-        const hitMesh = hits[0].object
-        const found = meshEntries.find((m) => m.mesh === hitMesh)
-        if (found) {
-          highlightElements([found.expressID], false)
-          onElementSelected?.(found.expressID)
-          return
+
+      // 1) Verifica clique em pinos 3D de apontamentos antes dos elementos do modelo
+      if (pinsGroup && pinsGroup.children.length > 0) {
+        const pinHits = raycaster.intersectObjects(pinsGroup.children, false)
+        if (pinHits.length > 0) {
+          const pinId = pinHits[0].object.userData?.pinId
+          if (typeof pinId === 'string' && pinId) {
+            onPinClicked?.(pinId, { clientX: e.clientX, clientY: e.clientY })
+            return
+          }
         }
       }
-      clearHighlight()
-      onElementSelected?.(null)
+
+      if (meshEntries.length > 0) {
+        const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
+        const hits = raycaster.intersectObjects(visibleMeshes, false)
+        if (hits.length > 0) {
+          const hitMesh = hits[0].object
+          const found = meshEntries.find((m) => m.mesh === hitMesh)
+          if (found) {
+            highlightElements([found.expressID], false)
+            onElementSelected?.(found.expressID)
+            return
+          }
+        }
+        clearHighlight()
+        onElementSelected?.(null)
+      }
     }
     void downX
     void downY
@@ -1221,6 +1527,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     if (modelGroup) {
       modelGroup.visible = true
     }
+    clearPins()
+    pendingPins = []
     meshEntries = []
     batchedEntries = []
     isHighlightActive = false
@@ -1230,6 +1538,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     lastLaserHitExpressID = null
     heightAnim = null
     teleportAnim = null
+    cameraFlyAnim = null
     emitWalkStatus(true)
     renderOnce()
   }
@@ -1529,6 +1838,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     setXrayMode,
     getWalkCameraSnapshot,
     applyWalkCameraSnapshot,
+    setAnnotationPins,
     setNoclip: (enabled: boolean) => {
       noclip = enabled
       emitWalkStatus(true)
