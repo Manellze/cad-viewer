@@ -12317,9 +12317,9 @@
 .bim-floating-toast {
   position: absolute;
   top: 14px;
-  right: 14px;
+  left: 14px;
   z-index: 22;
-  max-width: 390px;
+  max-width: 380px;
   padding: 8px 11px;
   border-radius: var(--radius-md);
   background: rgba(7, 18, 36, 0.92);
@@ -13014,6 +13014,502 @@
   gap: 6px;
   padding-top: 4px;
   border-top: 1px solid rgba(147, 197, 253, 0.14);
+}
+
+/* ============================================================================
+   LEVANTAMENTO DE MATERIAIS POR CLIQUE 3D — CARD FLUTUANTE RECOLHÍVEL
+   ============================================================================ */
+.bim-mat-dock {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+}
+
+.bim-mat-dock[hidden] {
+  display: none !important;
+}
+
+.bim-mat-toggle-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(147, 197, 253, 0.32);
+  background: rgba(7, 18, 36, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(2, 8, 20, 0.52);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.bim-mat-toggle-pill:hover,
+.bim-mat-toggle-pill.is-active {
+  border-color: #facc15;
+  background: rgba(15, 34, 66, 0.94);
+  color: #fef08a;
+}
+
+.bim-mat-pill-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #facc15;
+  color: #06101e;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bim-mat-card {
+  width: 334px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 150px);
+  border-radius: var(--radius-md);
+  background: rgba(7, 18, 36, 0.94);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  border-top: 2px solid #facc15;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 18px 44px rgba(2, 8, 20, 0.72);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #f8fafc;
+}
+
+.bim-mat-card[hidden] {
+  display: none !important;
+}
+
+.bim-mat-card__head {
+  padding: 9px 12px;
+  background: rgba(15, 32, 60, 0.65);
+  border-bottom: 1px solid rgba(147, 197, 253, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bim-mat-card__title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #facc15;
+}
+
+.bim-mat-card__body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow-y: auto;
+}
+
+.bim-mat-selected {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(29, 99, 200, 0.15);
+  border-left: 2.5px solid #facc15;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bim-mat-selected__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bim-mat-selected__name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bim-mat-src-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  color: #fde047;
+  flex-shrink: 0;
+}
+
+.bim-mat-selected__dims {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #93c5fd;
+}
+
+.bim-mat-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid rgba(147, 197, 253, 0.22);
+  border-radius: var(--radius-sm);
+  background: rgba(4, 12, 24, 0.72);
+  overflow: hidden;
+}
+
+.bim-mat-tab {
+  height: 28px;
+  border: 0;
+  border-right: 1px solid rgba(147, 197, 253, 0.14);
+  background: transparent;
+  color: #b6c8e0;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.bim-mat-tab:last-child {
+  border-right: 0;
+}
+
+.bim-mat-tab:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.bim-mat-tab.is-active {
+  background: rgba(29, 99, 200, 0.34);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 #facc15;
+}
+
+.bim-mat-cat-field {
+  gap: 4px;
+}
+
+.bim-mat-select {
+  height: 31px;
+  padding: 0 28px 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.32);
+  background: rgba(5, 14, 28, 0.92);
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  width: 100%;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #facc15 50%),
+    linear-gradient(135deg, #facc15 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.bim-mat-select:hover {
+  border-color: rgba(250, 204, 21, 0.55);
+}
+
+.bim-mat-select:focus {
+  outline: none;
+  border-color: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.16);
+}
+
+.bim-mat-select option {
+  background: #071324;
+  color: #f8fafc;
+}
+
+.bim-mat-measures-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bim-mat-measures-grid .bim-mat-field span {
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bim-mat-measures-grid .bim-mat-field input {
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+.bim-mat-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.bim-mat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bim-mat-field span {
+  font-size: 10px;
+  font-weight: 500;
+  color: #93c5fd;
+}
+
+.bim-mat-field input {
+  height: 29px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  background: rgba(4, 12, 24, 0.88);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  width: 100%;
+}
+
+.bim-mat-field input:focus {
+  outline: none;
+  border-color: #facc15;
+}
+
+.bim-mat-field--area input {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.bim-mat-result {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(5, 14, 28, 0.85);
+  border: 1px solid rgba(147, 197, 253, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bim-mat-result__main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bim-mat-result__label {
+  font-size: 11px;
+  color: #b6c8e0;
+}
+
+.bim-mat-result__qty {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.bim-mat-result__comm {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: #fde047;
+}
+
+.bim-mat-result__sec {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #bae6fd;
+  line-height: 1.35;
+}
+
+.bim-mat-result__sec[hidden] {
+  display: none !important;
+}
+
+.bim-mat-result__detail {
+  font-size: 10px;
+  color: #7c94b4;
+}
+
+.bim-mat-add-btn {
+  margin-top: 4px;
+  width: 100%;
+  justify-content: center;
+  height: 29px;
+}
+
+.bim-mat-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bim-mat-cart {
+  border-top: 1px solid rgba(147, 197, 253, 0.16);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bim-mat-cart__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #93c5fd;
+}
+
+.bim-mat-link-btn {
+  border: 0;
+  background: transparent;
+  color: #f87171;
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.bim-mat-link-btn:hover {
+  text-decoration: underline;
+}
+
+.bim-mat-cart__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 112px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bim-mat-cart__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 10.5px;
+}
+
+.bim-mat-cart__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e2e8f0;
+}
+
+.bim-mat-cart__meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #bae6fd;
+  flex-shrink: 0;
+}
+
+.bim-mat-cart__rm {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.bim-mat-cart__rm:hover {
+  color: #f87171;
+}
+
+.bim-mat-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bim-mat-total-row {
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: rgba(29, 99, 200, 0.16);
+  border-left: 2.5px solid #4ade80;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bim-mat-total-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #dbeafe;
+}
+
+.bim-mat-total-row__top strong {
+  font-family: var(--font-mono);
+  color: #ffffff;
+}
+
+.bim-mat-total-row__comm {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #86efac;
+}
+
+.bim-mat-total-row__sec {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #bae6fd;
+  line-height: 1.35;
+}
+
+.bim-mat-cart__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.bim-mat-cart__actions .bim-hud-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 0 6px;
+  font-size: 10px;
 }
 
 /* ── Administração → Usuários: Convite via Google Auth (Blueprint Azul Dark) ── */

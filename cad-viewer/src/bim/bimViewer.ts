@@ -128,9 +128,20 @@ export interface ClipPlaneState {
   inverted: boolean
 }
 
+export interface BimElementEstimatedMetrics {
+  areaM2: number
+  volumeM3: number
+  lengthM: number
+  dimsM: [number, number, number]
+  orientation: 'vertical' | 'horizontal'
+}
+
 export interface BimViewerOptions {
   container: HTMLElement
-  onElementSelected?: (expressID: number | null) => void
+  onElementSelected?: (
+    expressID: number | null,
+    estimated?: BimElementEstimatedMetrics | null
+  ) => void
   onWalkStatusChange?: (status: BimWalkStatus) => void
   onPinClicked?: (pinId: string, screenPos: { clientX: number; clientY: number }) => void
   onAnnotateHereShortcut?: () => void
@@ -1441,6 +1452,70 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
   }
 
+  function estimateElementMetrics(
+    expressID: number,
+    hitNormalY?: number | null
+  ): BimElementEstimatedMetrics | null {
+    if (!THREE) return null
+    const matching = meshEntries.filter((m) => m.expressID === expressID)
+    if (matching.length === 0) return null
+
+    const combined = new THREE.Box3()
+    for (const item of matching) {
+      if (!item.mesh.geometry.boundingBox) {
+        item.mesh.geometry.computeBoundingBox()
+      }
+      if (item.mesh.geometry.boundingBox) {
+        combined.union(item.mesh.geometry.boundingBox)
+      }
+    }
+    if (combined.isEmpty()) return null
+
+    const dx = Math.max(0, combined.max.x - combined.min.x)
+    const dy = Math.max(0, combined.max.y - combined.min.y)
+    const dz = Math.max(0, combined.max.z - combined.min.z)
+    const ifcUpper = (matching[0].ifcClass || '').toUpperCase()
+
+    const isHorizontalClass =
+      ifcUpper.includes('SLAB') ||
+      ifcUpper.includes('FLOOR') ||
+      ifcUpper.includes('ROOF') ||
+      ifcUpper.includes('SPACE') ||
+      ifcUpper.includes('COVERING') ||
+      ifcUpper.includes('CEILING')
+    const isThinHorizontal = dy > 0 && dy < Math.min(dx, dz) * 0.4
+    const clickedHorizontalFace =
+      typeof hitNormalY === 'number' &&
+      Math.abs(hitNormalY) >= 0.65 &&
+      dx * dz >= Math.max(dx, dz) * dy * 0.45
+
+    const horizontal = isHorizontalClass || isThinHorizontal || clickedHorizontalFace
+    const rawArea = horizontal ? dx * dz : Math.max(dx, dz) * dy
+    const rawVolume = dx * dy * dz
+    const isColumnLike = ifcUpper.includes('COLUMN') || ifcUpper.includes('PILE')
+    const rawLength = horizontal
+      ? 2 * (dx + dz) // perímetro para pisos/lajes/ambientes (rodapé)
+      : isColumnLike
+        ? dy
+        : Math.max(dx, dz)
+
+    const areaM2 = Math.round(rawArea * 100) / 100
+    const volumeM3 = Math.round(rawVolume * 1000) / 1000
+    const lengthM = Math.round(rawLength * 100) / 100
+
+    return {
+      areaM2,
+      volumeM3,
+      lengthM,
+      dimsM: [
+        Math.round(dx * 100) / 100,
+        Math.round(dy * 100) / 100,
+        Math.round(dz * 100) / 100
+      ],
+      orientation: horizontal ? 'horizontal' : 'vertical'
+    }
+  }
+
   function handlePointerUp(e: PointerEvent): void {
     if (dragMode === 'none') return
     const wasOrbitClick = (dragMode === 'orbit' || dragMode === 'walk-look') && movedDistance < 5
@@ -1471,16 +1546,23 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
         const hits = raycaster.intersectObjects(visibleMeshes, false)
         if (hits.length > 0) {
-          const hitMesh = hits[0].object
+          const firstHit = hits[0]
+          const hitMesh = firstHit.object
           const found = meshEntries.find((m) => m.mesh === hitMesh)
           if (found) {
+            let hitNormalY: number | null = null
+            if (firstHit.face) {
+              const nm = new THREE.Matrix3().getNormalMatrix(firstHit.object.matrixWorld)
+              hitNormalY = firstHit.face.normal.clone().applyMatrix3(nm).normalize().y
+            }
+            const estimated = estimateElementMetrics(found.expressID, hitNormalY)
             highlightElements([found.expressID], false)
-            onElementSelected?.(found.expressID)
+            onElementSelected?.(found.expressID, estimated)
             return
           }
         }
         clearHighlight()
-        onElementSelected?.(null)
+        onElementSelected?.(null, null)
       }
     }
     void downX

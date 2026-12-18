@@ -28,6 +28,7 @@ import {
   parseBimCameraSnapshot,
   resolvePinPointFromSnapshot,
   type BimAnnotationPin,
+  type BimElementEstimatedMetrics,
   type BimEyeHeightPreset,
   type BimViewPreset,
   type BimViewerController,
@@ -35,6 +36,17 @@ import {
   type ClipAxis,
   type ClipPlaneState
 } from '../bim/bimViewer'
+import {
+  MATERIAL_CATEGORIES,
+  buildTakeoffCsv,
+  computeMaterialConsumption,
+  createDefaultMaterialParams,
+  formatPtNumber,
+  getMaterialCategoryMeta,
+  type MaterialCalcParams,
+  type MaterialServiceType,
+  type MaterialTakeoffEntry
+} from '../bim/materialCalculator'
 import {
   parseIfcFile,
   type IfcQuantityGroup,
@@ -128,6 +140,20 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let budgetNotice = ''
   let budgetMode = ''
   let budgetItems: EditableBudgetItem[] = []
+
+  // Estado do Levantamento de Materiais por Clique no 3D
+  let matCardOpen = false
+  let matService: MaterialServiceType = 'paint'
+  let matParams: MaterialCalcParams = createDefaultMaterialParams()
+  let matAreaM2 = 0
+  let matVolumeM3 = 0
+  let matLengthM = 0
+  let matMeasureSource: 'qto' | 'box3' | 'manual' = 'manual'
+  let matElementLabel = ''
+  let matElementClass = ''
+  let matElementStorey = 'Sem pavimento'
+  let matDimsLabel = ''
+  let matCart: MaterialTakeoffEntry[] = []
 
   container.innerHTML = ''
   const root = document.createElement('div')
@@ -319,6 +345,22 @@ export function createBimView(options: BimViewOptions): BimViewController {
           <!-- Popover Compacto ao Clicar em um Pino 3D (#1, #2...) -->
           <div class="bim-pin-popover" data-role="bim-pin-popover" role="dialog" aria-label="Detalhes do Apontamento 3D" hidden></div>
 
+          <!-- Card Flutuante Recolhível: Levantamento de Materiais por Clique 3D -->
+          <div class="bim-mat-dock" data-role="bim-mat-dock" hidden>
+            <button
+              type="button"
+              class="bim-mat-toggle-pill"
+              data-action="bim-mat-toggle"
+              aria-expanded="false"
+              title="Abrir calculadora rápida de materiais (Pintura, Massa Corrida e Revestimento)"
+            >
+              <span>📐</span>
+              <span data-role="bim-mat-pill-label">Materiais</span>
+              <span class="bim-mat-pill-badge" data-role="bim-mat-pill-badge" hidden>0</span>
+            </button>
+            <div class="bim-mat-card" data-role="bim-mat-card" hidden></div>
+          </div>
+
           <!-- HUD Compacto Único do Passeio 1ª Pessoa (centralizado no rodapé) -->
           <div class="bim-walk-hud" data-role="bim-walk-hud" hidden>
             <div class="bim-walk-hud__top">
@@ -447,6 +489,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const annModalErrorEl = root.querySelector<HTMLDivElement>('[data-role="bim-ann-modal-error"]')!
   const annModalSubmitBtn = root.querySelector<HTMLButtonElement>('[data-role="bim-ann-modal-submit"]')!
   const pinPopoverEl = root.querySelector<HTMLDivElement>('[data-role="bim-pin-popover"]')!
+  const matDockEl = root.querySelector<HTMLDivElement>('[data-role="bim-mat-dock"]')!
+  const matToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-mat-toggle"]')!
+  const matPillLabelEl = root.querySelector<HTMLSpanElement>('[data-role="bim-mat-pill-label"]')!
+  const matPillBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-mat-pill-badge"]')!
+  const matCardEl = root.querySelector<HTMLDivElement>('[data-role="bim-mat-card"]')!
 
   const setError = (msg: string): void => {
     errorEl.hidden = !msg
@@ -731,6 +778,501 @@ export function createBimView(options: BimViewOptions): BimViewController {
     })
   }
 
+  const formatResultQty = (qty: number, unit: string): string => {
+    const decimals = unit === 'un' ? 0 : unit === 'm³' ? 3 : 2
+    return `${formatPtNumber(qty, decimals)} ${unit}`
+  }
+
+  const getCurrentMeasures = () => ({
+    areaM2: matAreaM2,
+    volumeM3: matVolumeM3,
+    lengthM: matLengthM
+  })
+
+  const updateMaterialPill = (): void => {
+    matDockEl.hidden = !model
+    if (matCart.length > 0) {
+      matPillBadgeEl.hidden = false
+      matPillBadgeEl.textContent = String(matCart.length)
+    } else {
+      matPillBadgeEl.hidden = true
+    }
+    const catMeta = getMaterialCategoryMeta(matService)
+    const activeVal =
+      catMeta.baseMeasure === 'volume'
+        ? matVolumeM3
+        : catMeta.baseMeasure === 'length'
+          ? matLengthM
+          : matAreaM2
+    const activeUnit =
+      catMeta.baseMeasure === 'volume' ? 'm³' : catMeta.baseMeasure === 'length' ? 'm' : 'm²'
+    matPillLabelEl.textContent =
+      activeVal > 0 && !matCardOpen
+        ? `Materiais · ${formatPtNumber(activeVal, catMeta.baseMeasure === 'volume' ? 2 : 1)} ${activeUnit}`
+        : 'Materiais'
+    matToggleBtn.classList.toggle('is-active', matCardOpen)
+    matToggleBtn.setAttribute('aria-expanded', String(matCardOpen))
+  }
+
+  const updateMaterialResultDom = (): void => {
+    const calc = computeMaterialConsumption(matService, getCurrentMeasures(), matParams)
+    const qtyEl = matCardEl.querySelector<HTMLElement>('[data-role="mat-res-qty"]')
+    const commEl = matCardEl.querySelector<HTMLElement>('[data-role="mat-res-comm"]')
+    const secEl = matCardEl.querySelector<HTMLElement>('[data-role="mat-res-sec"]')
+    const detailEl = matCardEl.querySelector<HTMLElement>('[data-role="mat-res-detail"]')
+    const addBtn = matCardEl.querySelector<HTMLButtonElement>('[data-action="mat-add-cart"]')
+    if (qtyEl) qtyEl.textContent = formatResultQty(calc.quantity, calc.unit)
+    if (commEl) commEl.textContent = calc.commercialLabel
+    if (secEl) {
+      secEl.textContent = calc.secondarySummary
+      secEl.hidden = !calc.secondarySummary
+    }
+    if (detailEl) detailEl.textContent = calc.detailText
+    if (addBtn) addBtn.disabled = calc.baseValue <= 0
+  }
+
+  const renderMaterialCard = (): void => {
+    updateMaterialPill()
+    matCardEl.hidden = !matCardOpen || !model
+    if (!matCardOpen || !model) return
+
+    const catMeta = getMaterialCategoryMeta(matService)
+    const calc = computeMaterialConsumption(matService, getCurrentMeasures(), matParams)
+    const sourceBadge =
+      matMeasureSource === 'qto'
+        ? 'Qto_*'
+        : matMeasureSource === 'box3'
+          ? 'Box3 3D'
+          : 'Manual'
+
+    let serviceFieldsHtml = ''
+    if (matService === 'paint') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Demãos</span>
+          <input type="number" min="1" max="10" step="1" data-mat-param="paint.coats" value="${matParams.paint.coats}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Rend. (m²/L)</span>
+          <input type="number" min="1" max="50" step="0.5" data-mat-param="paint.yieldM2PerLiter" value="${matParams.paint.yieldM2PerLiter}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="paint.wastePercent" value="${matParams.paint.wastePercent}" />
+        </label>
+      `
+    } else if (matService === 'putty') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Demãos</span>
+          <input type="number" min="1" max="10" step="1" data-mat-param="putty.coats" value="${matParams.putty.coats}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>kg/m² · demão</span>
+          <input type="number" min="0.1" max="10" step="0.05" data-mat-param="putty.kgPerM2PerCoat" value="${matParams.putty.kgPerM2PerCoat}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="putty.wastePercent" value="${matParams.putty.wastePercent}" />
+        </label>
+      `
+    } else if (matService === 'masonry') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Blocos / m²</span>
+          <input type="number" min="1" max="80" step="0.5" data-mat-param="masonry.blocksPerM2" value="${matParams.masonry.blocksPerM2}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Argamassa (kg/m²)</span>
+          <input type="number" min="1" max="60" step="0.5" data-mat-param="masonry.mortarKgPerM2" value="${matParams.masonry.mortarKgPerM2}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="masonry.wastePercent" value="${matParams.masonry.wastePercent}" />
+        </label>
+      `
+    } else if (matService === 'plaster') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Espessura (cm)</span>
+          <input type="number" min="0.3" max="10" step="0.1" data-mat-param="plaster.thicknessCm" value="${matParams.plaster.thicknessCm}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="plaster.wastePercent" value="${matParams.plaster.wastePercent}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Cimento (kg/m³)</span>
+          <input type="number" min="100" max="500" step="10" data-mat-param="plaster.cementKgPerM3" value="${matParams.plaster.cementKgPerM3}" />
+        </label>
+      `
+    } else if (matService === 'tile') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>m² / caixa</span>
+          <input type="number" min="0.2" max="20" step="0.05" data-mat-param="tile.m2PerBox" value="${matParams.tile.m2PerBox}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="tile.wastePercent" value="${matParams.tile.wastePercent}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Arg. colante (kg/m²)</span>
+          <input type="number" min="1" max="15" step="0.5" data-mat-param="tile.adhesiveKgPerM2" value="${matParams.tile.adhesiveKgPerM2}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Rejunte (kg/m²)</span>
+          <input type="number" min="0.05" max="5" step="0.05" data-mat-param="tile.groutKgPerM2" value="${matParams.tile.groutKgPerM2}" />
+        </label>
+      `
+    } else if (matService === 'concrete') {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="50" step="1" data-mat-param="concrete.wastePercent" value="${matParams.concrete.wastePercent}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Cim. obra (kg/m³)</span>
+          <input type="number" min="200" max="500" step="10" data-mat-param="concrete.cementKgPerM3" value="${matParams.concrete.cementKgPerM3}" />
+        </label>
+      `
+    } else {
+      serviceFieldsHtml = `
+        <label class="bim-mat-field">
+          <span>Perda (%)</span>
+          <input type="number" min="0" max="100" step="1" data-mat-param="linear.wastePercent" value="${matParams.linear.wastePercent}" />
+        </label>
+        <label class="bim-mat-field">
+          <span>Barra / peça (m)</span>
+          <input type="number" min="0.2" max="12" step="0.1" data-mat-param="linear.pieceLengthM" value="${matParams.linear.pieceLengthM}" />
+        </label>
+      `
+    }
+
+    const categoryOptionsHtml = MATERIAL_CATEGORIES.map(
+      (c) => `<option value="${c.id}"${c.id === matService ? ' selected' : ''}>${escapeHtml(c.label)}</option>`
+    ).join('')
+
+    // Consolidação do carrinho agrupada por categoria
+    const cartSummaryHtml = MATERIAL_CATEGORIES.map((cat) => {
+      const group = matCart.filter((item) => item.service === cat.id)
+      if (group.length === 0) return ''
+      const totalArea = group.reduce((sum, item) => sum + item.areaM2, 0)
+      const totalVol = group.reduce((sum, item) => sum + item.volumeM3, 0)
+      const totalLen = group.reduce((sum, item) => sum + item.lengthM, 0)
+      const totalCalc = computeMaterialConsumption(
+        cat.id,
+        { areaM2: totalArea, volumeM3: totalVol, lengthM: totalLen },
+        matParams
+      )
+      const baseSummary =
+        totalCalc.baseMeasure === 'volume'
+          ? `${formatPtNumber(totalVol, 3)} m³`
+          : totalCalc.baseMeasure === 'length'
+            ? `${formatPtNumber(totalLen, 2)} m`
+            : `${formatPtNumber(totalArea, 2)} m²`
+      return `
+        <div class="bim-mat-total-row">
+          <div class="bim-mat-total-row__top">
+            <span>${escapeHtml(cat.shortLabel)} (${group.length})</span>
+            <strong>${baseSummary} → ${formatResultQty(totalCalc.quantity, totalCalc.unit)}</strong>
+          </div>
+          <div class="bim-mat-total-row__comm">${escapeHtml(totalCalc.commercialLabel)}</div>
+          ${totalCalc.secondarySummary ? `<div class="bim-mat-total-row__sec">${escapeHtml(totalCalc.secondarySummary)}</div>` : ''}
+        </div>
+      `
+    })
+      .filter(Boolean)
+      .join('')
+
+    const cartSectionHtml =
+      matCart.length > 0
+        ? `
+          <div class="bim-mat-cart">
+            <div class="bim-mat-cart__head">
+              <span>ACUMULADO (${matCart.length} ${matCart.length === 1 ? 'item' : 'itens'})</span>
+              <button type="button" class="bim-mat-link-btn" data-action="mat-clear-cart">Limpar</button>
+            </div>
+            <ul class="bim-mat-cart__list">
+              ${matCart
+                .map((item) => {
+                  const meta = getMaterialCategoryMeta(item.service)
+                  const measureTxt =
+                    meta.baseMeasure === 'volume'
+                      ? `${formatPtNumber(item.volumeM3, 3)} m³`
+                      : meta.baseMeasure === 'length'
+                        ? `${formatPtNumber(item.lengthM, 2)} m`
+                        : `${formatPtNumber(item.areaM2, 2)} m²`
+                  return `
+                    <li class="bim-mat-cart__item">
+                      <span class="bim-mat-cart__name" title="${escapeHtml(item.elementName)}">${escapeHtml(item.elementName)}</span>
+                      <span class="bim-mat-cart__meta">${escapeHtml(meta.shortLabel)} · ${measureTxt}</span>
+                      <button type="button" class="bim-mat-cart__rm" data-remove-mat-id="${escapeHtml(item.id)}" aria-label="Remover item">×</button>
+                    </li>
+                  `
+                })
+                .join('')}
+            </ul>
+            <div class="bim-mat-totals">${cartSummaryHtml}</div>
+            <div class="bim-mat-cart__actions">
+              <button type="button" class="bim-hud-btn" data-action="mat-copy-csv" title="Copiar CSV para a área de transferência">📋 Copiar</button>
+              <button type="button" class="bim-hud-btn" data-action="mat-export-csv" title="Baixar levantamento em CSV">↓ CSV</button>
+              <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="mat-send-budget" title="Enviar soma consolidada para a aba Orçamento">→ Orçamento</button>
+            </div>
+          </div>
+        `
+        : ''
+
+    matCardEl.innerHTML = `
+      <div class="bim-mat-card__head">
+        <span class="bim-mat-card__title">📐 LEVANTAMENTO 3D</span>
+        <button type="button" class="bim-ann-modal__close" data-action="mat-collapse" title="Recolher calculadora" aria-label="Recolher">–</button>
+      </div>
+
+      <div class="bim-mat-card__body">
+        <div class="bim-mat-selected">
+          <div class="bim-mat-selected__top">
+            <span class="bim-mat-selected__name" title="${escapeHtml(matElementLabel || 'Clique em uma parede, piso, viga ou pilar no 3D')}">
+              ${escapeHtml(matElementLabel || 'Clique em um elemento 3D')}
+            </span>
+            <span class="bim-mat-src-pill">${sourceBadge}</span>
+          </div>
+          ${matDimsLabel ? `<div class="bim-mat-selected__dims">Box3 aprox.: ${escapeHtml(matDimsLabel)}</div>` : ''}
+        </div>
+
+        <label class="bim-mat-field bim-mat-cat-field">
+          <span>Categoria de Material</span>
+          <select class="bim-mat-select" data-role="mat-service-select">${categoryOptionsHtml}</select>
+        </label>
+
+        <div class="bim-mat-measures-grid" aria-label="Medidas extraídas do elemento">
+          <label class="bim-mat-field${catMeta.baseMeasure === 'area' ? ' bim-mat-field--area' : ''}">
+            <span>Área (m²)</span>
+            <input type="number" min="0" step="0.01" data-role="mat-area-input" value="${matAreaM2 > 0 ? matAreaM2.toFixed(2) : ''}" placeholder="0,00" />
+          </label>
+          <label class="bim-mat-field${catMeta.baseMeasure === 'volume' ? ' bim-mat-field--area' : ''}">
+            <span>Vol. (m³)</span>
+            <input type="number" min="0" step="0.001" data-role="mat-vol-input" value="${matVolumeM3 > 0 ? matVolumeM3.toFixed(3) : ''}" placeholder="0,000" />
+          </label>
+          <label class="bim-mat-field${catMeta.baseMeasure === 'length' ? ' bim-mat-field--area' : ''}">
+            <span>Comp./Perím. (m)</span>
+            <input type="number" min="0" step="0.01" data-role="mat-len-input" value="${matLengthM > 0 ? matLengthM.toFixed(2) : ''}" placeholder="0,00" />
+          </label>
+        </div>
+
+        <div class="bim-mat-inputs">${serviceFieldsHtml}</div>
+
+        <div class="bim-mat-result">
+          <div class="bim-mat-result__main">
+            <span class="bim-mat-result__label">Consumo estimado</span>
+            <strong class="bim-mat-result__qty" data-role="mat-res-qty">${formatResultQty(calc.quantity, calc.unit)}</strong>
+          </div>
+          <div class="bim-mat-result__comm" data-role="mat-res-comm">${escapeHtml(calc.commercialLabel)}</div>
+          <div class="bim-mat-result__sec" data-role="mat-res-sec" ${calc.secondarySummary ? '' : 'hidden'}>${escapeHtml(calc.secondarySummary)}</div>
+          <div class="bim-mat-result__detail" data-role="mat-res-detail">${escapeHtml(calc.detailText)}</div>
+          <button type="button" class="bim-hud-btn bim-hud-btn--accent bim-mat-add-btn" data-action="mat-add-cart" ${calc.baseValue <= 0 ? 'disabled' : ''}>
+            + Somar ao Levantamento
+          </button>
+        </div>
+
+        ${cartSectionHtml}
+      </div>
+    `
+
+    matCardEl.querySelector('[data-action="mat-collapse"]')?.addEventListener('click', () => {
+      matCardOpen = false
+      renderMaterialCard()
+    })
+
+    matCardEl.querySelector<HTMLSelectElement>('[data-role="mat-service-select"]')?.addEventListener('change', (e) => {
+      const nextSvc = (e.target as HTMLSelectElement).value as MaterialServiceType
+      matService = nextSvc
+      renderMaterialCard()
+    })
+
+    matCardEl.querySelector<HTMLInputElement>('[data-role="mat-area-input"]')?.addEventListener('input', (e) => {
+      const val = Number.parseFloat((e.target as HTMLInputElement).value)
+      matAreaM2 = Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : 0
+      matMeasureSource = 'manual'
+      updateMaterialResultDom()
+      updateMaterialPill()
+    })
+
+    matCardEl.querySelector<HTMLInputElement>('[data-role="mat-vol-input"]')?.addEventListener('input', (e) => {
+      const val = Number.parseFloat((e.target as HTMLInputElement).value)
+      matVolumeM3 = Number.isFinite(val) && val >= 0 ? Math.round(val * 1000) / 1000 : 0
+      matMeasureSource = 'manual'
+      updateMaterialResultDom()
+      updateMaterialPill()
+    })
+
+    matCardEl.querySelector<HTMLInputElement>('[data-role="mat-len-input"]')?.addEventListener('input', (e) => {
+      const val = Number.parseFloat((e.target as HTMLInputElement).value)
+      matLengthM = Number.isFinite(val) && val >= 0 ? Math.round(val * 100) / 100 : 0
+      matMeasureSource = 'manual'
+      updateMaterialResultDom()
+      updateMaterialPill()
+    })
+
+    matCardEl.querySelectorAll<HTMLInputElement>('[data-mat-param]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const val = Number.parseFloat(input.value)
+        if (!Number.isFinite(val) || val < 0) return
+        const key = input.dataset.matParam
+        if (key === 'paint.coats') matParams.paint.coats = val
+        else if (key === 'paint.yieldM2PerLiter') matParams.paint.yieldM2PerLiter = val
+        else if (key === 'paint.wastePercent') matParams.paint.wastePercent = val
+        else if (key === 'putty.coats') matParams.putty.coats = val
+        else if (key === 'putty.kgPerM2PerCoat') matParams.putty.kgPerM2PerCoat = val
+        else if (key === 'putty.wastePercent') matParams.putty.wastePercent = val
+        else if (key === 'masonry.blocksPerM2') matParams.masonry.blocksPerM2 = val
+        else if (key === 'masonry.mortarKgPerM2') matParams.masonry.mortarKgPerM2 = val
+        else if (key === 'masonry.wastePercent') matParams.masonry.wastePercent = val
+        else if (key === 'plaster.thicknessCm') matParams.plaster.thicknessCm = val
+        else if (key === 'plaster.wastePercent') matParams.plaster.wastePercent = val
+        else if (key === 'plaster.cementKgPerM3') matParams.plaster.cementKgPerM3 = val
+        else if (key === 'tile.m2PerBox') matParams.tile.m2PerBox = val
+        else if (key === 'tile.wastePercent') matParams.tile.wastePercent = val
+        else if (key === 'tile.adhesiveKgPerM2') matParams.tile.adhesiveKgPerM2 = val
+        else if (key === 'tile.groutKgPerM2') matParams.tile.groutKgPerM2 = val
+        else if (key === 'concrete.wastePercent') matParams.concrete.wastePercent = val
+        else if (key === 'concrete.cementKgPerM3') matParams.concrete.cementKgPerM3 = val
+        else if (key === 'linear.wastePercent') matParams.linear.wastePercent = val
+        else if (key === 'linear.pieceLengthM') matParams.linear.pieceLengthM = val
+        updateMaterialResultDom()
+      })
+    })
+
+    matCardEl.querySelector('[data-action="mat-add-cart"]')?.addEventListener('click', () => {
+      const currentCalc = computeMaterialConsumption(matService, getCurrentMeasures(), matParams)
+      if (currentCalc.baseValue <= 0) return
+      const entry: MaterialTakeoffEntry = {
+        id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        expressID: selectedExpressId,
+        elementName:
+          matElementLabel ||
+          `${currentCalc.serviceLabel} (${formatPtNumber(currentCalc.baseValue, currentCalc.baseUnit === 'm³' ? 3 : 2)} ${currentCalc.baseUnit})`,
+        ifcClass: matElementClass || 'MANUAL',
+        storey: matElementStorey || 'Sem pavimento',
+        service: matService,
+        areaM2: matAreaM2,
+        volumeM3: matVolumeM3,
+        lengthM: matLengthM,
+        measureSource: matMeasureSource
+      }
+      matCart = [...matCart, entry]
+      renderMaterialCard()
+      setInfo(
+        `${currentCalc.serviceLabel} somado ao levantamento. Total: ${matCart.length} item(ns).`,
+        { durationMs: 3200 }
+      )
+    })
+
+    matCardEl.querySelectorAll<HTMLButtonElement>('[data-remove-mat-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rmId = btn.dataset.removeMatId
+        matCart = matCart.filter((item) => item.id !== rmId)
+        renderMaterialCard()
+      })
+    })
+
+    matCardEl.querySelector('[data-action="mat-clear-cart"]')?.addEventListener('click', () => {
+      matCart = []
+      renderMaterialCard()
+    })
+
+    matCardEl.querySelector('[data-action="mat-copy-csv"]')?.addEventListener('click', () => {
+      const csv = buildTakeoffCsv(matCart, matParams)
+      void navigator.clipboard
+        ?.writeText(csv)
+        .then(() => {
+          setInfo('CSV do levantamento de materiais copiado para a área de transferência.', { durationMs: 3500 })
+        })
+        .catch(() => {
+          setError('Não foi possível copiar para a área de transferência. Use o botão ↓ CSV.')
+        })
+    })
+
+    matCardEl.querySelector('[data-action="mat-export-csv"]')?.addEventListener('click', () => {
+      const csv = buildTakeoffCsv(matCart, matParams)
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const baseName = (model?.fileName ?? 'modelo-3d').replace(/\.[^.]+$/, '')
+      a.href = url
+      a.download = `levantamento-materiais-${baseName}.csv`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setInfo('Arquivo CSV do levantamento de materiais baixado.', { durationMs: 3500 })
+    })
+
+    matCardEl.querySelector('[data-action="mat-send-budget"]')?.addEventListener('click', () => {
+      if (matCart.length === 0) return
+      const newBudgetItems: EditableBudgetItem[] = []
+      for (const cat of MATERIAL_CATEGORIES) {
+        const group = matCart.filter((i) => i.service === cat.id)
+        if (group.length === 0) continue
+        const totalArea = Math.round(group.reduce((sum, i) => sum + i.areaM2, 0) * 100) / 100
+        const totalVol = Math.round(group.reduce((sum, i) => sum + i.volumeM3, 0) * 1000) / 1000
+        const totalLen = Math.round(group.reduce((sum, i) => sum + i.lengthM, 0) * 100) / 100
+        const res = computeMaterialConsumption(
+          cat.id,
+          { areaM2: totalArea, volumeM3: totalVol, lengthM: totalLen },
+          matParams
+        )
+        const storeys = Array.from(new Set(group.map((g) => g.storey))).join(', ')
+        const baseDesc =
+          res.baseMeasure === 'volume'
+            ? `${formatPtNumber(totalVol, 3)} m³`
+            : res.baseMeasure === 'length'
+              ? `${formatPtNumber(totalLen, 2)} m`
+              : `${formatPtNumber(totalArea, 2)} m²`
+        newBudgetItems.push({
+          id: `takeoff-${cat.id}-${Date.now()}`,
+          serviceName: `${res.serviceLabel} — Levantamento 3D (${baseDesc})`,
+          discipline: res.discipline,
+          unit: res.unit,
+          quantity: res.quantity,
+          ifcClass: Array.from(new Set(group.map((g) => g.ifcClass))).slice(0, 3).join(', '),
+          storey: storeys || 'Modelo 3D',
+          elementCount: group.length,
+          notes: [
+            `Sugestão comercial: ${res.commercialLabel}.`,
+            res.secondarySummary ? `${res.secondarySummary}.` : '',
+            `Parâmetros: ${res.detailText}.`
+          ]
+            .filter(Boolean)
+            .join(' '),
+          reviewAlerts: group.some((g) => g.measureSource === 'box3')
+            ? ['Medidas estimadas via Box3 3D em elementos sem Qto_* — validar antes de contratar.']
+            : [],
+          confidence: group.every((g) => g.measureSource === 'qto') ? 'alta' : 'media',
+          approvedByHuman: false
+        })
+      }
+
+      budgetItems = [...newBudgetItems, ...budgetItems]
+      budgetMode = 'heuristic_fallback'
+      budgetNotice = `${newBudgetItems.length} categoria(s) consolidada(s) do Levantamento 3D adicionada(s) ao Orçamento para revisão humana.`
+      sideTab = 'budget'
+      options.onExitFullscreen?.()
+      renderSidePanel()
+      setInfo(budgetNotice, { durationMs: 5000 })
+      onStatusMessage?.(budgetNotice)
+    })
+  }
+
+  matToggleBtn.addEventListener('click', () => {
+    matCardOpen = !matCardOpen
+    if (matCardOpen) {
+      closeFsPopovers()
+      closePinPopover()
+    }
+    renderMaterialCard()
+  })
+
   const bimViewer: BimViewerController = createBimViewer({
     container: host3d,
     onPinClicked: (pinId, screenPos) => {
@@ -786,21 +1328,68 @@ export function createBimView(options: BimViewOptions): BimViewController {
         }
       }
     },
-    onElementSelected: (expressID) => {
+    onElementSelected: (expressID, estimated?: BimElementEstimatedMetrics | null) => {
       selectedExpressId = expressID
       if (!expressID || !model) {
         selectionTextEl.textContent = 'Clique em um elemento 3D ou grupo de quantitativo para inspecionar.'
         return
       }
       const el = model.elements.find((e) => e.expressID === expressID)
+
+      // Atualiza automaticamente Área, Volume e Comprimento/Perímetro via Qto_* ou Box3
+      const hasQtoArea = Boolean(el && el.areaM2 !== null && el.areaM2 > 0)
+      const hasQtoVol = Boolean(el && el.volumeM3 !== null && el.volumeM3 > 0)
+      const hasQtoLen = Boolean(el && el.lengthM !== null && el.lengthM > 0)
+
+      matAreaM2 = hasQtoArea
+        ? Math.round((el!.areaM2 as number) * 100) / 100
+        : estimated
+          ? estimated.areaM2
+          : 0
+      matVolumeM3 = hasQtoVol
+        ? Math.round((el!.volumeM3 as number) * 1000) / 1000
+        : estimated
+          ? estimated.volumeM3
+          : 0
+      matLengthM = hasQtoLen
+        ? Math.round((el!.lengthM as number) * 100) / 100
+        : estimated
+          ? estimated.lengthM
+          : 0
+      matMeasureSource = hasQtoArea || hasQtoVol || hasQtoLen ? 'qto' : 'box3'
+      matElementLabel = el
+        ? `${el.ifcClass} #${el.expressID}${el.name ? ` — ${el.name}` : ''}`
+        : `Elemento 3D #${expressID}`
+      matElementClass = el?.ifcClass ?? '3D_MESH'
+      matElementStorey = el?.storey ?? 'Modelo 3D'
+      matDimsLabel = estimated
+        ? `${formatPtNumber(estimated.dimsM[0], 2)} × ${formatPtNumber(estimated.dimsM[1], 2)} × ${formatPtNumber(estimated.dimsM[2], 2)} m`
+        : ''
+      renderMaterialCard()
+
       if (!el) {
-        selectionTextEl.textContent = `Elemento IFC #${expressID} selecionado.`
+        const estText = estimated
+          ? ` · Área: ${formatPtNumber(estimated.areaM2, 2)} m² · Vol.: ${formatPtNumber(estimated.volumeM3, 3)} m³ · Comp.: ${formatPtNumber(estimated.lengthM, 2)} m`
+          : ''
+        selectionTextEl.textContent = `Elemento 3D #${expressID} selecionado${estText}.`
         return
       }
       const metrics = [
-        el.areaM2 !== null ? `Área: ${el.areaM2.toFixed(2)} m²` : null,
-        el.volumeM3 !== null ? `Vol.: ${el.volumeM3.toFixed(2)} m³` : null,
-        el.lengthM !== null ? `Comp.: ${el.lengthM.toFixed(2)} m` : null
+        el.areaM2 !== null
+          ? `Área: ${el.areaM2.toFixed(2)} m²`
+          : estimated
+            ? `Área est.: ${estimated.areaM2.toFixed(2)} m²`
+            : null,
+        el.volumeM3 !== null
+          ? `Vol.: ${el.volumeM3.toFixed(3)} m³`
+          : estimated
+            ? `Vol. est.: ${estimated.volumeM3.toFixed(3)} m³`
+            : null,
+        el.lengthM !== null
+          ? `Comp.: ${el.lengthM.toFixed(2)} m`
+          : estimated
+            ? `Comp. est.: ${estimated.lengthM.toFixed(2)} m`
+            : null
       ]
         .filter(Boolean)
         .join(' · ')
@@ -1613,10 +2202,21 @@ export function createBimView(options: BimViewOptions): BimViewController {
       budgetItems = []
       budgetNotice = ''
       budgetMode = ''
+      matAreaM2 = 0
+      matVolumeM3 = 0
+      matLengthM = 0
+      matMeasureSource = 'manual'
+      matElementLabel = ''
+      matElementClass = ''
+      matElementStorey = 'Sem pavimento'
+      matDimsLabel = ''
+      matCart = []
+      matCardOpen = false
       showAllBtn.hidden = true
       walkToggleBtn.disabled = false
       fsWalkToggleBtn.disabled = false
       bimViewer.setNavigationMode('orbit')
+      renderMaterialCard()
 
       fileMetaEl.textContent = revisionContext
         ? `${revisionContext.documentCode} ${revisionContext.revLabel} · ${parsed.fileName} (${parsed.schema} · ${parsed.totalElements} elementos)`
