@@ -21,11 +21,13 @@ export interface TopbarElements {
   exportPngButton: HTMLButtonElement
   themeToggleButton: HTMLButtonElement
   openQrButton: HTMLButtonElement
+  mobileQrButton: HTMLButtonElement
   openFileButton: HTMLButtonElement
   logoutButton: HTMLButtonElement
   fileInput: HTMLInputElement
   viewNavButtons: HTMLButtonElement[]
   setActiveView: (view: 'projects' | 'approvals' | 'budget' | 'viewer' | 'kanban' | 'schedules' | 'reports' | 'compare' | 'bim' | 'inbox' | 'users' | 'markups') => void
+  setActiveObraCode: (code: string | null) => void
   setPendingCount: (count: number) => void
   setAdminVisible: (visible: boolean) => void
   setCurrentUser: (user: PlatformUser | null) => void
@@ -62,7 +64,10 @@ export function createTopbar(): TopbarElements {
           </svg>
         </span>
         <div class="brand__text">
-          <span class="brand__title" data-role="brand-title">AC Gestão de Projetos</span>
+          <div class="brand__title-row">
+            <span class="brand__title" data-role="brand-title">AC Gestão de Projetos</span>
+            <span class="brand__obra-code" data-role="topbar-active-obra" hidden></span>
+          </div>
           <span class="brand__sub">AC ENGENHARIA</span>
         </div>
       </div>
@@ -198,6 +203,24 @@ export function createTopbar(): TopbarElements {
           <input type="checkbox" data-role="perf-dispose" />
         </label>
       </div>
+      <button
+        type="button"
+        class="topbar-mobile-qr-btn"
+        data-action="mobile-qr-vigencia"
+        title="Consultar QR Vigência"
+        aria-label="Consultar QR Vigência"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <path d="M14 14h3v3h-3z"></path>
+          <path d="M18 18h3v3h-3z"></path>
+          <path d="M14 20h2"></path>
+          <path d="M20 14h1"></path>
+        </svg>
+        <span>QR Vigência</span>
+      </button>
       <div class="topbar-user" data-role="topbar-user-pill" hidden>
         <div class="topbar-user__meta">
           <span class="topbar-user__name" data-role="topbar-user-name">—</span>
@@ -227,6 +250,8 @@ export function createTopbar(): TopbarElements {
   const revCodeEl = header.querySelector<HTMLSpanElement>('[data-role="revision-context-code"]')!
   const revStatusEl = header.querySelector<HTMLSpanElement>('[data-role="revision-context-status"]')!
   const openQrButton = header.querySelector<HTMLButtonElement>('[data-action="open-qr-modal"]')!
+  const mobileQrButton = header.querySelector<HTMLButtonElement>('[data-action="mobile-qr-vigencia"]')!
+  const activeObraBadgeEl = header.querySelector<HTMLSpanElement>('[data-role="topbar-active-obra"]')!
   const inboxBadgeEl = header.querySelector<HTMLSpanElement>('[data-role="inbox-badge"]')!
   const adminUsersNavBtn = header.querySelector<HTMLButtonElement>('[data-role="nav-admin-users"]')!
   const userPillEl = header.querySelector<HTMLDivElement>('[data-role="topbar-user-pill"]')!
@@ -330,6 +355,12 @@ export function createTopbar(): TopbarElements {
     }
   }
 
+  const setActiveObraCode = (code: string | null): void => {
+    const clean = code?.trim() ?? ''
+    activeObraBadgeEl.textContent = clean
+    activeObraBadgeEl.hidden = !clean
+  }
+
   const setPendingCount = (count: number): void => {
     const safe = Math.max(0, Math.round(count))
     inboxBadgeEl.textContent = String(safe)
@@ -406,11 +437,13 @@ export function createTopbar(): TopbarElements {
     exportPngButton: toolbar.exportPngButton,
     themeToggleButton: toolbar.themeToggleButton,
     openQrButton,
+    mobileQrButton,
     openFileButton,
     logoutButton,
     fileInput,
     viewNavButtons,
     setActiveView,
+    setActiveObraCode,
     setPendingCount,
     setAdminVisible,
     setCurrentUser,

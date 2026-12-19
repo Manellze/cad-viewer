@@ -333,9 +333,10 @@ export function createKanbanView(options: KanbanViewOptions = {}): KanbanViewCon
       if (colTasks.length === 0) {
         cardsHost.innerHTML = '<div class="kanban-empty-slot">Nenhuma tarefa nesta coluna.</div>'
       } else {
+        const isDoneCol = colAccent === '#4ade80'
         for (const task of colTasks) {
           const card = document.createElement('article')
-          card.className = 'kanban-card'
+          card.className = `kanban-card ${isDoneCol ? 'kanban-card--resolved' : 'kanban-card--open'}`
           card.dataset.role = 'kb-task-card'
           card.dataset.taskId = task.id
 

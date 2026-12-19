@@ -1001,9 +1001,10 @@ export function createProjectManagementView(
 
             <div class="md-obra-item__footer">
               <div class="md-obra-item__stats">
-                <span class="md-mini-stat md-mini-stat--green" title="Vigentes">Vig ${vigCount}</span>
-                <span class="md-mini-stat md-mini-stat--yellow" title="Em validação">Val ${valCount}</span>
-                ${pendCount > 0 ? `<span class="md-mini-stat md-mini-stat--red" title="Pendências">Pend ${pendCount}</span>` : ''}
+                <span class="md-mini-stat md-mini-stat--blue" title="Documentos">Docs ${docsCount}</span>
+                <span class="md-mini-stat md-mini-stat--green" title="Vigentes">Vig. ${vigCount}</span>
+                <span class="md-mini-stat ${pendCount > 0 ? 'md-mini-stat--red' : 'md-mini-stat--muted'}" title="Pendências">Pend. ${pendCount}</span>
+                ${valCount > 0 ? `<span class="md-mini-stat md-mini-stat--yellow" title="Em validação">Val ${valCount}</span>` : ''}
               </div>
               <button type="button" class="md-obra-item__details-btn" data-info-obra-id="${escapeHtml(o.id)}" title="Detalhes da obra">
                 Detalhes
@@ -1120,11 +1121,13 @@ export function createProjectManagementView(
             : `<div class="folder-latest-rev folder-latest-rev--empty">Sem revisões enviadas</div>`
 
         return `
-          <button
-            type="button"
+          <article
+            role="button"
+            tabindex="0"
             class="folder-card md-folder-card ${stateClass} ${hiddenClass}"
             data-folder-id="${escapeHtml(discKey)}"
             data-folder-name="${escapeHtml(f.name)}"
+            data-folder-has-docs="${hasDocs ? 'true' : 'false'}"
             title="${escapeHtml(f.name)} — Docs: ${total}, Vigentes: ${vig}"
           >
             <div class="folder-card-head">
@@ -1149,7 +1152,31 @@ export function createProjectManagementView(
               <div class="folder-stat folder-stat--yellow"><span>Val:</span><strong>${val}</strong></div>
               <div class="folder-stat folder-stat--red"><span>Pend:</span><strong>${pend}</strong></div>
             </div>
-          </button>
+
+            <div class="folder-touch-actions">
+              <button
+                type="button"
+                class="folder-touch-btn folder-touch-btn--primary"
+                data-folder-action="open-project"
+                data-folder-id="${escapeHtml(discKey)}"
+                data-folder-name="${escapeHtml(f.name)}"
+                data-folder-has-docs="${hasDocs ? 'true' : 'false'}"
+              >
+                <span>${hasDocs ? 'Abrir Projeto' : 'Abrir Pasta'}</span>
+              </button>
+              <button
+                type="button"
+                class="folder-touch-btn folder-touch-btn--qr"
+                data-folder-action="open-qr"
+                data-folder-id="${escapeHtml(discKey)}"
+                data-folder-name="${escapeHtml(f.name)}"
+                ${hasDocs ? '' : 'disabled'}
+                title="Consultar QR Vigência da revisão mais recente"
+              >
+                <span>QR</span>
+              </button>
+            </div>
+          </article>
         `
       })
       .join('')
@@ -1648,6 +1675,13 @@ export function createProjectManagementView(
     currentLevel = 'folders'
     options.onSelectObra?.(nextObraId)
     void refreshDocuments()
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      root.dispatchEvent(new CustomEvent('ac:mobile-focus-pastas', { bubbles: true }))
+      window.requestAnimationFrame(() => {
+        const foldersSection = root.querySelector<HTMLElement>('[data-role="pm-level-folders"]')
+        foldersSection?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+    }
   }
 
   obrasGridEl.addEventListener('click', (e) => {
@@ -1689,6 +1723,45 @@ export function createProjectManagementView(
     else if (btn.dataset.action === 'pm-back-to-folders') goBackToFolders()
   })
 
+  const openFolderFilesList = (folderId: string, folderName: string): void => {
+    clearToasts()
+    closeTopDrawer()
+    selectedFolderId = folderId
+    selectedFolderName = folderName
+    searchQuery = ''
+    searchInput.value = ''
+    statusFilter = ''
+    statusFilterEl.value = ''
+    currentLevel = 'files'
+    syncLevelVisibility()
+    void loadFolderDocumentsPage(false).catch((err) => {
+      if (err instanceof ApiError && err.status === 401) return
+      setError(err instanceof Error ? err.message : 'Falha ao carregar documentos da pasta.')
+    })
+  }
+
+  const resolveLatestFolderRevision = async (
+    folderId: string
+  ): Promise<{ doc: DocumentItem; rev: RevisionItem; allRevs: RevisionItem[] } | null> => {
+    if (!activeObraId) return null
+    const page = await listDocumentsPage(activeObraId, {
+      disciplineId: folderId,
+      limit: 5,
+      offset: 0
+    })
+    for (const entry of page.documents) {
+      const revs = entry.revisions ?? []
+      const preferred =
+        revs.find((r) => r.id === entry.current_revision_id) ??
+        revs.find((r) => r.status === 'approved') ??
+        revs[0]
+      if (preferred) {
+        return { doc: entry, rev: preferred, allRevs: revs }
+      }
+    }
+    return null
+  }
+
   foldersListEl.addEventListener('click', (e) => {
     const target = e.target instanceof HTMLElement ? e.target : null
     const hideToggle = target?.closest<HTMLElement>('[data-toggle-folder-hide]')
@@ -1706,22 +1779,75 @@ export function createProjectManagementView(
       })()
       return
     }
-    const btn = target?.closest<HTMLButtonElement>('[data-folder-id]')
-    if (!btn) return
-    clearToasts()
-    closeTopDrawer()
-    selectedFolderId = btn.dataset.folderId ?? ''
-    selectedFolderName = btn.dataset.folderName ?? ''
-    searchQuery = ''
-    searchInput.value = ''
-    statusFilter = ''
-    statusFilterEl.value = ''
-    currentLevel = 'files'
-    syncLevelVisibility()
-    void loadFolderDocumentsPage(false).catch((err) => {
-      if (err instanceof ApiError && err.status === 401) return
-      setError(err instanceof Error ? err.message : 'Falha ao carregar documentos da pasta.')
-    })
+
+    const folderActionBtn = target?.closest<HTMLButtonElement>('[data-folder-action]')
+    if (folderActionBtn) {
+      e.stopPropagation()
+      const folderAction = folderActionBtn.dataset.folderAction
+      const folderId = folderActionBtn.dataset.folderId ?? ''
+      const folderName = folderActionBtn.dataset.folderName ?? ''
+      const hasDocs = folderActionBtn.dataset.folderHasDocs === 'true'
+      if (!folderId) return
+
+      if (folderAction === 'open-project') {
+        if (!hasDocs) {
+          openFolderFilesList(folderId, folderName)
+          return
+        }
+        folderActionBtn.disabled = true
+        void (async () => {
+          try {
+            const latest = await resolveLatestFolderRevision(folderId)
+            if (latest) {
+              openRevisionInViewerTab({
+                documentId: latest.doc.id,
+                revisionId: latest.rev.id
+              })
+            } else {
+              openFolderFilesList(folderId, folderName)
+            }
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Falha ao abrir projeto da pasta.')
+          } finally {
+            folderActionBtn.disabled = false
+          }
+        })()
+        return
+      }
+
+      if (folderAction === 'open-qr') {
+        folderActionBtn.disabled = true
+        void (async () => {
+          try {
+            const latest = await resolveLatestFolderRevision(folderId)
+            if (latest) {
+              options.onOpenQr(buildContext(latest.doc, latest.rev, latest.allRevs))
+            } else {
+              setError('Nenhuma revisão disponível com QR Code nesta pasta.')
+            }
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Falha ao consultar QR Vigência da pasta.')
+          } finally {
+            folderActionBtn.disabled = false
+          }
+        })()
+        return
+      }
+    }
+
+    const card = target?.closest<HTMLElement>('.folder-card[data-folder-id]')
+    if (!card) return
+    openFolderFilesList(card.dataset.folderId ?? '', card.dataset.folderName ?? '')
+  })
+
+  foldersListEl.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    const target = e.target instanceof HTMLElement ? e.target : null
+    if (target?.closest('button, [data-toggle-folder-hide]')) return
+    const card = target?.closest<HTMLElement>('.folder-card[data-folder-id]')
+    if (!card) return
+    e.preventDefault()
+    openFolderFilesList(card.dataset.folderId ?? '', card.dataset.folderName ?? '')
   })
 
   folderSearchInput.addEventListener('input', () => {

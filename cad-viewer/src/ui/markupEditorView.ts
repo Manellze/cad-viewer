@@ -73,10 +73,11 @@ type DragState =
 
 const COLOR_PALETTE: ReadonlyArray<{ hex: string; name: string; hint: string }> = [
   { hex: '#ef4444', name: 'Vermelho', hint: 'Fissura / Crítico' },
-  { hex: '#f59e0b', name: 'Âmbar', hint: 'Alerta / Alinhamento' },
-  { hex: '#3b82f6', name: 'Azul', hint: 'Conferência / Dúvida' },
-  { hex: '#22c55e', name: 'Verde', hint: 'Resolvido / OK' },
-  { hex: '#a855f7', name: 'Roxo', hint: 'Observação / Destaque' }
+  { hex: '#f59e0b', name: 'Âmbar', hint: 'Alerta / Alinhamento / Tomada' },
+  { hex: '#3b82f6', name: 'Azul', hint: 'Conferência / Wi-Fi' },
+  { hex: '#06b6d4', name: 'Ciano', hint: 'Rede / TI' },
+  { hex: '#22c55e', name: 'Verde', hint: 'Resolvido / CFTV' },
+  { hex: '#a855f7', name: 'Roxo', hint: 'Observação / Rack' }
 ]
 
 const PRESET_TAGS: ReadonlyArray<{ label: string; color: string; tagColor: string }> = [
@@ -87,6 +88,14 @@ const PRESET_TAGS: ReadonlyArray<{ label: string; color: string; tagColor: strin
   { label: 'DESALINHAMENTO', color: '#f59e0b', tagColor: '#fbbf24' },
   { label: 'APONTAMENTO', color: '#a855f7', tagColor: '#c084fc' },
   { label: 'RESOLVIDO', color: '#22c55e', tagColor: '#4ade80' }
+]
+
+const NETWORK_IT_PRESET_TAGS: ReadonlyArray<{ label: string; color: string; tagColor: string }> = [
+  { label: 'PONTO DE REDE', color: '#06b6d4', tagColor: '#22d3ee' },
+  { label: 'WI-FI / AP', color: '#3b82f6', tagColor: '#60a5fa' },
+  { label: 'RACK / SWITCH', color: '#a855f7', tagColor: '#c084fc' },
+  { label: 'TOMADA', color: '#f59e0b', tagColor: '#fbbf24' },
+  { label: 'CÂMERA CFTV', color: '#22c55e', tagColor: '#4ade80' }
 ]
 
 function escapeRegExp(str: string): string {
@@ -467,8 +476,17 @@ export function createMarkupEditorView(
                 <input type="color" class="mk-color-picker" data-role="mk-default-color" value="#ef4444" title="Escolher cor personalizada" />
               </div>
             </div>
-            <div class="preset-tags-wrap" data-role="mk-presets">
-              ${PRESET_TAGS.map((p) => `<button type="button" class="preset-tag-btn" data-preset="${p.label}" data-preset-color="${p.color}" style="--tag-color:${p.tagColor}">${p.label}</button>`).join('')}
+            <div class="mk-preset-section">
+              <span class="mk-preset-section__label">VISTORIA &amp; OBRA</span>
+              <div class="preset-tags-wrap" data-role="mk-presets">
+                ${PRESET_TAGS.map((p) => `<button type="button" class="preset-tag-btn" data-preset="${p.label}" data-preset-color="${p.color}" style="--tag-color:${p.tagColor}">${p.label}</button>`).join('')}
+              </div>
+            </div>
+            <div class="mk-preset-section">
+              <span class="mk-preset-section__label">REDE / TI</span>
+              <div class="preset-tags-wrap" data-role="mk-presets-it">
+                ${NETWORK_IT_PRESET_TAGS.map((p) => `<button type="button" class="preset-tag-btn" data-preset="${p.label}" data-preset-color="${p.color}" style="--tag-color:${p.tagColor}">${p.label}</button>`).join('')}
+              </div>
             </div>
           </section>
 
@@ -1538,17 +1556,30 @@ export function createMarkupEditorView(
     })
   }
 
+  const presetChipButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-preset]'))
+
+  const syncActivePresetChip = (): void => {
+    const cur = defaultLabelInput.value.trim().toUpperCase()
+    for (const chip of presetChipButtons) {
+      chip.classList.toggle('is-active', (chip.dataset.preset ?? '').toUpperCase() === cur)
+    }
+  }
+
   defaultLabelInput.addEventListener('input', () => {
+    syncActivePresetChip()
     updateNextLabelPreview()
   })
+  syncActivePresetChip()
 
-  root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((chip) => {
+  presetChipButtons.forEach((chip) => {
     chip.addEventListener('click', () => {
       const val = chip.dataset.preset ?? ''
       const presetColor = chip.dataset.presetColor
       defaultLabelInput.value = val
+      syncActivePresetChip()
       updateNextLabelPreview()
-      if (presetColor && !manualColorOverride) {
+      if (presetColor) {
+        manualColorOverride = false
         setDefaultColor(presetColor, false)
       }
       if (selectedId && !isReadOnly()) {

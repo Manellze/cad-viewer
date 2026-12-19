@@ -13962,6 +13962,10 @@
   font-weight: 600;
 }
 
+.md-mini-stat--blue {
+  color: #93c5fd;
+}
+
 .md-mini-stat--green {
   color: var(--status-green);
 }
@@ -13972,6 +13976,10 @@
 
 .md-mini-stat--red {
   color: var(--status-red);
+}
+
+.md-mini-stat--muted {
+  color: var(--text-muted);
 }
 
 .md-obra-item__details-btn {
@@ -14106,8 +14114,107 @@
   min-width: 0;
 }
 
-/* Responsividade Mestre-Detalhe (< 820px: empilha verticalmente sem rolagem horizontal) */
-@media (max-width: 820px) {
+/* Responsividade Mestre-Detalhe (< 1024px: empilha verticalmente; 2 cols tablet / 1 col celular) */
+.folder-touch-actions {
+  display: none;
+}
+
+.brand__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brand__obra-code {
+  display: none;
+}
+
+.topbar-mobile-qr-btn {
+  display: none;
+}
+
+/* Status lateral nos cards do Kanban (Canteiro / Aberto vs Concluído) */
+.kanban-card.kanban-card--open {
+  border-left: 3px solid #facc15;
+}
+
+.kanban-card.kanban-card--resolved {
+  border-left: 3px solid #4ade80;
+}
+
+/* Lookup rápido dentro do Modal de QR Vigência */
+.qr-lookup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qr-lookup-form[hidden] {
+  display: none !important;
+}
+
+.qr-lookup-form__label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #93c5fd;
+}
+
+.qr-lookup-form__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qr-lookup-form__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  background: rgba(6, 16, 32, 0.85);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.qr-lookup-form__input:focus {
+  outline: none;
+  border-color: #facc15;
+}
+
+.qr-lookup-form__btn {
+  min-height: 40px;
+  flex-shrink: 0;
+}
+
+/* Seções de presets no Editor de Marcações (Vistoria + Rede / TI) */
+.mk-preset-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mk-preset-section__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.preset-tag-btn.is-active {
+  border-color: #facc15 !important;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.45);
+  color: #ffffff;
+}
+
+@media (max-width: 1023px) {
   .master-detail {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
@@ -14117,8 +14224,13 @@
     position: static;
   }
 
+  /* Tablet (768px–1023px): Obras em 2 colunas sem caixa de rolagem presa */
   .md-obras-list {
-    max-height: 290px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    max-height: none;
+    overflow: visible;
   }
 
   .md-folder-search-box {
@@ -14127,9 +14239,92 @@
     max-width: none;
   }
 
+  .md-folder-search-input {
+    min-height: 40px;
+    height: 40px;
+  }
+
   .md-folders-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
     padding: 12px;
+  }
+
+  .folder-touch-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+  }
+
+  .folder-touch-btn {
+    min-height: 38px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .folder-touch-btn--primary {
+    flex: 1 1 auto;
+    border: 1px solid rgba(147, 197, 253, 0.34);
+    background: var(--brand-blue);
+    color: #ffffff;
+  }
+
+  .folder-touch-btn--primary:active {
+    background: var(--brand-blue-hover);
+    border-color: #facc15;
+  }
+
+  .folder-touch-btn--qr {
+    flex: 0 0 auto;
+    min-width: 54px;
+    border: 1px solid rgba(250, 204, 21, 0.48);
+    background: rgba(250, 204, 21, 0.12);
+    color: #fef08a;
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+
+  .folder-touch-btn--qr:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+    border-color: rgba(148, 163, 184, 0.2);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-muted);
+  }
+
+  /* Kanban com rolagem horizontal suave em Tablet e Mobile */
+  .kanban-board {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    gap: 12px !important;
+    padding-bottom: 10px;
+  }
+
+  .kanban-col {
+    flex: 0 0 310px;
+    min-width: 280px;
+    min-height: 360px !important;
+    scroll-snap-align: start;
+  }
+
+  .pendency-card {
+    border-left-width: 3.5px;
   }
 }
 
@@ -14928,7 +15123,7 @@ body {
   }
 }
 
-/* ── Mobile Phone (< 768px): Tab Bar Inferior Fixa (60px) + Menu "Mais" + Grids 1 Coluna ── */
+/* ── Mobile Phone (< 768px): Topbar Compacta + Tab Bar Inferior Fixa (64px) + Menu "Mais" + Grids 1 Coluna ── */
 @media (max-width: 767px) {
   .topbar {
     padding: 0 10px !important;
@@ -14951,10 +15146,59 @@ body {
 
   .topbar .brand__title {
     font-size: 13px;
-    max-width: 150px;
+    max-width: 155px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .topbar .brand__obra-code:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(250, 204, 21, 0.45);
+    background: rgba(250, 204, 21, 0.12);
+    color: #fef08a;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+  }
+
+  /* No mobile de gestão: Topbar enxuta com Marca + Obra Ativa + botão rápido QR Vigência */
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar__right .topbar-user,
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar__right .topbar__divider,
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar__right [data-action='open-file'],
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar__right .topbar-fullscreen-btn,
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar__right .topbar-perf-btn {
+    display: none !important;
+  }
+
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar-mobile-qr-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(250, 204, 21, 0.55);
+    background: rgba(250, 204, 21, 0.14);
+    color: #fef08a;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .topbar-mobile-qr-btn:active {
+    background: rgba(250, 204, 21, 0.26);
+    border-color: #facc15;
   }
 
   .topbar-user__name {
@@ -14976,10 +15220,10 @@ body {
   }
 
   .p2-workspace {
-    padding-bottom: calc(76px + env(safe-area-inset-bottom)) !important;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom)) !important;
   }
 
-  /* Tab Bar Inferior Fixa (60px + safe-area) */
+  /* Tab Bar Inferior Fixa (64px + safe-area) */
   .mobile-tab-bar:not([hidden]) {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -14988,7 +15232,7 @@ body {
     left: 0;
     right: 0;
     bottom: 0;
-    height: calc(60px + env(safe-area-inset-bottom));
+    height: calc(64px + env(safe-area-inset-bottom));
     padding: 0 4px env(safe-area-inset-bottom);
     z-index: 88;
     background: rgba(6, 16, 34, 0.96);
@@ -15084,7 +15328,7 @@ body {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: calc(60px + env(safe-area-inset-bottom));
+    bottom: calc(64px + env(safe-area-inset-bottom));
     z-index: 94;
     padding: 10px 14px 16px;
     border-radius: 16px 16px 0 0;
@@ -15093,6 +15337,50 @@ body {
     border-left: 1px solid rgba(147, 197, 253, 0.22);
     border-right: 1px solid rgba(147, 197, 253, 0.22);
     box-shadow: 0 -16px 40px rgba(2, 8, 20, 0.78);
+  }
+
+  .mobile-more-footer:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(147, 197, 253, 0.16);
+  }
+
+  .mobile-more-user {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .mobile-more-user__name {
+    font-size: 12.5px;
+    color: #f8fafc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-more-user__role {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    color: #93c5fd;
+  }
+
+  .mobile-more-logout-btn {
+    min-height: 38px;
+    padding: 0 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    background: rgba(248, 113, 113, 0.12);
+    color: #fecaca;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .mobile-more-sheet > .mobile-sheet-bar__pill {
@@ -15187,13 +15475,25 @@ body {
     gap: 8px !important;
   }
 
-  .kanban-board {
-    grid-template-columns: minmax(0, 1fr) !important;
-    gap: 12px !important;
+  /* Celular (< 768px): Obras e Pastas em 1 coluna */
+  .md-obras-list {
+    grid-template-columns: minmax(0, 1fr);
   }
 
+  .md-folders-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Kanban no celular mantém rolagem horizontal suave entre colunas */
   .kanban-col {
-    min-height: 220px !important;
+    flex: 0 0 min(86vw, 310px);
+    min-width: min(86vw, 310px);
+    min-height: 300px !important;
+  }
+
+  .qr-lookup-form__row {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .param-form-grid {

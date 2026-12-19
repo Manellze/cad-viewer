@@ -949,6 +949,8 @@ function bootstrap(): void {
       const target = context ?? store.getState().activeRevision
       if (target) {
         void qrModal?.open(target)
+      } else {
+        qrModal?.openQuickLookup(shellRef?.getActiveObraCode() ?? null)
       }
     },
     onOpenCurrentRevision: () => {

@@ -52,6 +52,7 @@ export interface Phase2WorkspaceOptions {
   onToggleFullscreen?: () => void
   onExitFullscreen?: () => void
   onViewChanged?: (view: AppViewMode) => void
+  onActiveObraChange?: (obra: ObraItem | null) => void
   onStatusMessage?: (message: string) => void
   showBusy?: (
     title: string,
@@ -139,6 +140,7 @@ export function createPhase2Workspace(
     onSelectObra: (obraId) => {
       if (obras.some((o) => o.id === obraId)) {
         obraSelect.value = obraId
+        emitActiveObra()
         void loadActiveSubView()
       }
     },
@@ -208,6 +210,7 @@ export function createPhase2Workspace(
     onSelectObra: (obraId) => {
       if (obras.some((o) => o.id === obraId)) {
         obraSelect.value = obraId
+        emitActiveObra()
       }
     },
     onObraCreated: async (newObraId) => {
@@ -313,6 +316,11 @@ export function createPhase2Workspace(
   let disciplines: DisciplineItem[] = []
   let members: ObraMemberItem[] = []
   let documents: DocumentItem[] = []
+
+  const emitActiveObra = (): void => {
+    const active = obras.find((o) => o.id === obraSelect.value) ?? obras[0] ?? null
+    options.onActiveObraChange?.(active)
+  }
 
   const SECTION_TITLES: Record<Exclude<AppViewMode, 'viewer'>, string> = {
     projects: 'Obras e Pastas — Gestão de Projetos e Revisões',
@@ -439,6 +447,7 @@ export function createPhase2Workspace(
       if (prevObra && obras.some((o) => o.id === prevObra)) {
         obraSelect.value = prevObra
       }
+      emitActiveObra()
       await loadActiveSubView()
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return
@@ -522,6 +531,7 @@ export function createPhase2Workspace(
       inboxView.clear()
       adminView.clear()
       options.onPendingCountChange?.(0)
+      options.onActiveObraChange?.(null)
       compareView.setObraContext(null, '')
       bimView.setContext({ obraId: null, obraLabel: '', disciplines: [], documents: [] })
     }
@@ -536,6 +546,7 @@ export function createPhase2Workspace(
   }
 
   const onObraChange = (): void => {
+    emitActiveObra()
     void loadActiveSubView()
   }
   const onNewObraTopClick = (): void => {

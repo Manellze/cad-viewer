@@ -72,6 +72,7 @@ export interface AppShell {
   setPendingCount: (count: number) => void
   setAdminVisible: (visible: boolean) => void
   setCurrentUser: (user: PlatformUser | null) => void
+  getActiveObraCode: () => string | null
   showLoginScreen: (notice?: string | null) => void
   hideLoginScreen: () => void
   openIfcFileInBim: (file: File, revisionContext?: ActiveRevisionContext | null) => Promise<void>
@@ -399,9 +400,20 @@ export function createAppShell(
         <span>Administração</span>
       </button>
     </div>
+    <div class="mobile-more-footer" data-role="mobile-more-user-bar" hidden>
+      <div class="mobile-more-user">
+        <strong class="mobile-more-user__name" data-role="mobile-user-name">—</strong>
+        <span class="mobile-more-user__role" data-role="mobile-user-role">—</span>
+      </div>
+      <button type="button" class="mobile-more-logout-btn" data-action="mobile-logout">Sair</button>
+    </div>
   `
   const mobileAdminTileBtn = mobileMoreSheet.querySelector<HTMLButtonElement>('[data-role="mobile-nav-admin"]')!
   const mobileMoreTiles = Array.from(mobileMoreSheet.querySelectorAll<HTMLButtonElement>('[data-mobile-view]'))
+  const mobileMoreUserBar = mobileMoreSheet.querySelector<HTMLDivElement>('[data-role="mobile-more-user-bar"]')!
+  const mobileUserNameEl = mobileMoreSheet.querySelector<HTMLElement>('[data-role="mobile-user-name"]')!
+  const mobileUserRoleEl = mobileMoreSheet.querySelector<HTMLElement>('[data-role="mobile-user-role"]')!
+  const mobileLogoutBtn = mobileMoreSheet.querySelector<HTMLButtonElement>('[data-action="mobile-logout"]')!
 
   const mobileTabBar = document.createElement('nav')
   mobileTabBar.className = 'mobile-tab-bar p2-no-print'
@@ -530,6 +542,7 @@ export function createAppShell(
   }
 
   let activeAppView: AppViewMode = 'projects'
+  let activeObraCode: string | null = null
 
   const setAppView = (view: AppViewMode): void => {
     activeAppView = view
@@ -662,6 +675,10 @@ export function createAppShell(
     onViewChanged: (view) => {
       root.classList.toggle('is-bim-active', view === 'bim')
       mobileTabBar.hidden = view === 'viewer' || view === 'bim' || view === 'compare'
+    },
+    onActiveObraChange: (obra) => {
+      activeObraCode = obra?.code ?? null
+      topbar.setActiveObraCode(activeObraCode)
     }
   })
 
@@ -690,9 +707,11 @@ export function createAppShell(
   }
 
   const handleLogoutClick = (): void => {
+    setMobileMoreOpen(false)
     void options.onLogout?.()
   }
   topbar.logoutButton.addEventListener('click', handleLogoutClick)
+  mobileLogoutBtn.addEventListener('click', handleLogoutClick)
 
   root.append(
     loginView.element,
@@ -732,9 +751,9 @@ export function createAppShell(
       mobileProjectsFocus = 'pastas'
       setAppView('projects')
       window.requestAnimationFrame(() => {
-        const docsEl = phase2Workspace.element.querySelector<HTMLElement>('[data-role="pm-level-docs"]:not([hidden])')
+        const filesEl = phase2Workspace.element.querySelector<HTMLElement>('[data-role="pm-level-files"]:not([hidden])')
         const foldersEl = phase2Workspace.element.querySelector<HTMLElement>('[data-role="pm-level-folders"]')
-        ;(docsEl ?? foldersEl)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        ;(filesEl ?? foldersEl)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       })
       return
     }
@@ -761,6 +780,12 @@ export function createAppShell(
   const handleCloseMobileMore = (): void => setMobileMoreOpen(false)
   closeMobileMoreBtn?.addEventListener('click', handleCloseMobileMore)
   mobileSheetBackdrop.addEventListener('click', handleCloseMobileMore)
+
+  const handleMobileFocusPastas = (): void => {
+    mobileProjectsFocus = 'pastas'
+    syncMobileTabState(activeAppView)
+  }
+  phase2Workspace.element.addEventListener('ac:mobile-focus-pastas', handleMobileFocusPastas)
 
   // Eventos do Dock de Toque e Bottom Sheets do Visualizador 2D CAD (< 1024px)
   const handleCloseCadSheet = (): void => setCadSheet('none')
@@ -953,6 +978,7 @@ export function createAppShell(
   topbar.exportPngButton.addEventListener('click', handleExportPngClick)
   topbar.themeToggleButton.addEventListener('click', handleToggleThemeClick)
   topbar.openQrButton.addEventListener('click', handleOpenQrClick)
+  topbar.mobileQrButton.addEventListener('click', handleOpenQrClick)
   topbar.openFileButton.addEventListener('click', handleOpenFileClick)
   viewport.emptyOpenFileButton.addEventListener('click', handleOpenFileClick)
   viewport.retryOpenFileButton.addEventListener('click', handleRetryOpenFileClick)
@@ -1035,6 +1061,7 @@ export function createAppShell(
     topbar.exportPngButton.removeEventListener('click', handleExportPngClick)
     topbar.themeToggleButton.removeEventListener('click', handleToggleThemeClick)
     topbar.openQrButton.removeEventListener('click', handleOpenQrClick)
+    topbar.mobileQrButton.removeEventListener('click', handleOpenQrClick)
     topbar.openFileButton.removeEventListener('click', handleOpenFileClick)
     viewport.emptyOpenFileButton.removeEventListener('click', handleOpenFileClick)
     viewport.retryOpenFileButton.removeEventListener('click', handleRetryOpenFileClick)
@@ -1053,8 +1080,10 @@ export function createAppShell(
     }
     closeMobileMoreBtn?.removeEventListener('click', handleCloseMobileMore)
     mobileSheetBackdrop.removeEventListener('click', handleCloseMobileMore)
+    phase2Workspace.element.removeEventListener('ac:mobile-focus-pastas', handleMobileFocusPastas)
     cadSheetBackdrop.removeEventListener('click', handleCloseCadSheet)
     topbar.logoutButton.removeEventListener('click', handleLogoutClick)
+    mobileLogoutBtn.removeEventListener('click', handleLogoutClick)
     topbar.fileInput.removeEventListener('change', handleFileInputChange)
     viewport.dismissNoticeButton.removeEventListener('click', handleDismissNotice)
     unsubscribe()
@@ -1088,7 +1117,19 @@ export function createAppShell(
       topbar.setAdminVisible(visible)
       mobileAdminTileBtn.hidden = !visible
     },
-    setCurrentUser: topbar.setCurrentUser,
+    setCurrentUser: (user: PlatformUser | null) => {
+      topbar.setCurrentUser(user)
+      if (!user) {
+        mobileMoreUserBar.hidden = true
+        mobileUserNameEl.textContent = '—'
+        mobileUserRoleEl.textContent = '—'
+        return
+      }
+      mobileMoreUserBar.hidden = false
+      mobileUserNameEl.textContent = user.name
+      mobileUserRoleEl.textContent = user.role
+    },
+    getActiveObraCode: () => activeObraCode,
     showLoginScreen,
     hideLoginScreen,
     openIfcFileInBim: async (file, revisionContext) => {
