@@ -178,6 +178,8 @@ export interface BimViewerController {
   getNavigationMode: () => BimNavigationMode
   setEyeHeight: (preset: BimEyeHeightPreset) => void
   setXrayMode: (enabled: boolean) => void
+  setTouchWalkInput: (input: { forward?: number; right?: number; vertical?: number }) => void
+  setTouchTeleportArmed: (armed: boolean) => void
   setMeasureMode: (mode: BimMeasureMode) => void
   getMeasureMode: () => BimMeasureMode
   undoMeasurePoint: () => void
@@ -417,6 +419,16 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let walkYaw = 0 // rad (0 = olhando para -Z)
   let walkPitch = 0 // rad
   const pressedKeys = new Set<string>()
+  const touchWalkInput = { forward: 0, right: 0, vertical: 0 }
+  let touchTeleportArmed = false
+  const activeTouchPointers = new Map<number, { x: number; y: number }>()
+  let lastPinchDist = 0
+  let lastPinchMidX = 0
+  let lastPinchMidY = 0
+  let wasPinching = false
+  let lastTouchTapTime = 0
+  let lastTouchTapX = 0
+  let lastTouchTapY = 0
 
   // Estado da Medição 3D (estilo DWG: Distância 2 pts & Área multipontos)
   let measureMode: BimMeasureMode = 'off'
@@ -1619,14 +1631,19 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         if (rawT >= 1) {
           teleportAnim = null
         }
-      } else if (pressedKeys.size > 0) {
+      } else if (
+        pressedKeys.size > 0 ||
+        touchWalkInput.forward !== 0 ||
+        touchWalkInput.right !== 0 ||
+        touchWalkInput.vertical !== 0
+      ) {
         const isFast = pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight')
         const moveSpeed = isFast ? 7.5 : 3.2
         const vertSpeed = isFast ? 4.8 : 2.4
 
-        let forwardInput = 0
-        let rightInput = 0
-        let vertInput = 0
+        let forwardInput = touchWalkInput.forward
+        let rightInput = touchWalkInput.right
+        let vertInput = touchWalkInput.vertical
 
         if (pressedKeys.has('KeyW') || pressedKeys.has('ArrowUp')) forwardInput += 1
         if (pressedKeys.has('KeyS') || pressedKeys.has('ArrowDown')) forwardInput -= 1
@@ -1678,17 +1695,50 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         updateWalkCamera()
       }
 
-      if (teleportAnim !== null || heightAnim !== null || cameraFlyAnim !== null || pressedKeys.size > 0) {
+      const hasTouchWalk =
+        touchWalkInput.forward !== 0 ||
+        touchWalkInput.right !== 0 ||
+        touchWalkInput.vertical !== 0
+      if (
+        teleportAnim !== null ||
+        heightAnim !== null ||
+        cameraFlyAnim !== null ||
+        pressedKeys.size > 0 ||
+        hasTouchWalk
+      ) {
         walkLoopRafId = window.requestAnimationFrame(tick)
       }
     }
     walkLoopRafId = window.requestAnimationFrame(tick)
   }
 
+  function setTouchWalkInput(input: { forward?: number; right?: number; vertical?: number }): void {
+    if (typeof input.forward === 'number') touchWalkInput.forward = input.forward
+    if (typeof input.right === 'number') touchWalkInput.right = input.right
+    if (typeof input.vertical === 'number') touchWalkInput.vertical = input.vertical
+    if (
+      navMode === 'walk' &&
+      (touchWalkInput.forward !== 0 || touchWalkInput.right !== 0 || touchWalkInput.vertical !== 0)
+    ) {
+      teleportAnim = null
+      cameraFlyAnim = null
+      ensureWalkLoop()
+    }
+  }
+
+  function setTouchTeleportArmed(armed: boolean): void {
+    touchTeleportArmed = armed
+    container.classList.toggle('is-teleport-armed', armed)
+  }
+
   function setNavigationMode(mode: BimNavigationMode): void {
     if (navMode === mode) return
     navMode = mode
     pressedKeys.clear()
+    touchWalkInput.forward = 0
+    touchWalkInput.right = 0
+    touchWalkInput.vertical = 0
+    setTouchTeleportArmed(false)
     teleportAnim = null
     stopWalkLoop()
 
@@ -1920,6 +1970,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     canvas.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerUp)
     canvas.addEventListener('wheel', handleWheel, { passive: false })
     canvas.addEventListener('dblclick', handleDoubleClick)
     canvas.addEventListener('contextmenu', handleContextMenu)
@@ -2086,6 +2137,50 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   function handleWindowBlur(): void {
     pressedKeys.clear()
+    touchWalkInput.forward = 0
+    touchWalkInput.right = 0
+    touchWalkInput.vertical = 0
+    activeTouchPointers.clear()
+    wasPinching = false
+  }
+
+  function teleportToFloorAtClientPos(clientX: number, clientY: number): boolean {
+    if (navMode !== 'walk' || !renderer || !camera || !raycaster || !THREE || meshEntries.length === 0) {
+      return false
+    }
+    const rect = renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    )
+    raycaster.setFromCamera(ndc, camera)
+    const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
+    const hits = raycaster.intersectObjects(visibleMeshes, false)
+    if (hits.length === 0) return false
+
+    const normalMatrix = new THREE.Matrix3()
+    for (const hit of hits) {
+      if (!hit.face) continue
+      normalMatrix.getNormalMatrix(hit.object.matrixWorld)
+      const worldNormal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize()
+      if (Math.abs(worldNormal.y) >= 0.45) {
+        heightAnim = null
+        currentEyeHeightM = targetEyeHeightM
+        teleportAnim = {
+          startX: walkPos.x,
+          startY: walkPos.y,
+          startZ: walkPos.z,
+          endX: hit.point.x,
+          endY: hit.point.y + targetEyeHeightM,
+          endZ: hit.point.z,
+          startTime: performance.now(),
+          durationMs: 320
+        }
+        ensureWalkLoop()
+        return true
+      }
+    }
+    return false
   }
 
   function handleDoubleClick(e: MouseEvent): void {
@@ -2112,44 +2207,23 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       return
     }
 
-    if (navMode !== 'walk' || !renderer || !camera || !raycaster || !THREE || meshEntries.length === 0) {
-      return
-    }
-    const rect = renderer.domElement.getBoundingClientRect()
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1
-    )
-    raycaster.setFromCamera(ndc, camera)
-    const visibleMeshes = meshEntries.filter((m) => m.mesh.visible).map((m) => m.mesh)
-    const hits = raycaster.intersectObjects(visibleMeshes, false)
-    if (hits.length === 0) return
-
-    const normalMatrix = new THREE.Matrix3()
-    for (const hit of hits) {
-      if (!hit.face) continue
-      normalMatrix.getNormalMatrix(hit.object.matrixWorld)
-      const worldNormal = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize()
-      if (Math.abs(worldNormal.y) >= 0.45) {
-        heightAnim = null
-        currentEyeHeightM = targetEyeHeightM
-        teleportAnim = {
-          startX: walkPos.x,
-          startY: walkPos.y,
-          startZ: walkPos.z,
-          endX: hit.point.x,
-          endY: hit.point.y + targetEyeHeightM,
-          endZ: hit.point.z,
-          startTime: performance.now(),
-          durationMs: 320
-        }
-        ensureWalkLoop()
-        return
-      }
-    }
+    teleportToFloorAtClientPos(e.clientX, e.clientY)
   }
 
   function handlePointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activeTouchPointers.size === 2) {
+        const pts = Array.from(activeTouchPointers.values())
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        lastPinchMidX = (pts[0].x + pts[1].x) * 0.5
+        lastPinchMidY = (pts[0].y + pts[1].y) * 0.5
+        wasPinching = true
+        dragMode = 'none'
+        applyRendererPixelRatio(true)
+        return
+      }
+    }
     downX = e.clientX
     downY = e.clientY
     lastX = e.clientX
@@ -2174,6 +2248,43 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function handlePointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch' && activeTouchPointers.has(e.pointerId)) {
+      activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (activeTouchPointers.size === 2) {
+        const pts = Array.from(activeTouchPointers.values())
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+        const midX = (pts[0].x + pts[1].x) * 0.5
+        const midY = (pts[0].y + pts[1].y) * 0.5
+        if (lastPinchDist > 4 && dist > 4) {
+          const scaleDelta = lastPinchDist / dist
+          if (navMode === 'walk') {
+            const step = (dist - lastPinchDist) * 0.03
+            const dx = -Math.sin(walkYaw) * step
+            const dz = -Math.cos(walkYaw) * step
+            if (!isBlockedByWall(dx, dz)) {
+              walkPos.x += dx
+              walkPos.z += dz
+              updateWalkCamera()
+            }
+          } else {
+            radius = Math.max(1.2, Math.min(400, radius * scaleDelta))
+            const mdx = midX - lastPinchMidX
+            const mdy = midY - lastPinchMidY
+            const panSpeed = radius * 0.0018
+            const rightX = Math.cos(theta)
+            const rightZ = -Math.sin(theta)
+            target.x -= mdx * panSpeed * rightX
+            target.z -= mdx * panSpeed * rightZ
+            target.y += mdy * panSpeed
+            updateCameraPosition()
+          }
+        }
+        lastPinchDist = dist
+        lastPinchMidX = midX
+        lastPinchMidY = midY
+        return
+      }
+    }
     if (dragMode === 'none') {
       if (measureMode !== 'off' && renderer && e.target === renderer.domElement) {
         const snapClose =
@@ -2297,8 +2408,20 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function handlePointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      activeTouchPointers.delete(e.pointerId)
+      if (wasPinching) {
+        if (activeTouchPointers.size === 0) {
+          wasPinching = false
+          schedulePixelRatioRestore()
+        }
+        dragMode = 'none'
+        return
+      }
+    }
     if (dragMode === 'none') return
-    const wasOrbitClick = (dragMode === 'orbit' || dragMode === 'walk-look') && movedDistance < 5
+    const clickTol = e.pointerType === 'touch' ? 10 : 5
+    const wasOrbitClick = (dragMode === 'orbit' || dragMode === 'walk-look') && movedDistance < clickTol
     dragMode = 'none'
     schedulePixelRatioRestore()
 
@@ -2333,6 +2456,32 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           emitMeasureState()
         }
         return
+      }
+
+      // 0.5) Modo Passeio 1ª Pessoa em toque: teleporte armado (1 toque) ou duplo toque no piso
+      if (navMode === 'walk' && e.button === 0) {
+        if (touchTeleportArmed) {
+          if (teleportToFloorAtClientPos(e.clientX, e.clientY)) {
+            setTouchTeleportArmed(false)
+            return
+          }
+        }
+        if (e.pointerType === 'touch') {
+          const now = performance.now()
+          if (
+            now - lastTouchTapTime <= 340 &&
+            Math.hypot(e.clientX - lastTouchTapX, e.clientY - lastTouchTapY) <= 32
+          ) {
+            lastTouchTapTime = 0
+            if (teleportToFloorAtClientPos(e.clientX, e.clientY)) {
+              return
+            }
+          } else {
+            lastTouchTapTime = now
+            lastTouchTapX = e.clientX
+            lastTouchTapY = e.clientY
+          }
+        }
       }
 
       const rect = renderer.domElement.getBoundingClientRect()
@@ -2735,6 +2884,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     getNavigationMode: () => navMode,
     setEyeHeight,
     setXrayMode,
+    setTouchWalkInput,
+    setTouchTeleportArmed,
     setMeasureMode,
     getMeasureMode: () => measureMode,
     undoMeasurePoint,
@@ -2786,6 +2937,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)

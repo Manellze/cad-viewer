@@ -67,6 +67,7 @@ export interface BimViewOptions {
   showBusy: (title: string, detail?: string) => void
   hideBusy: () => void
   onBackToProjects?: () => void
+  onToggleFullscreen?: () => void
   onExitFullscreen?: () => void
   onStatusMessage?: (message: string) => void
 }
@@ -121,6 +122,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let modalMentionIds: string[] = []
   let activePinId: string | null = null
   let currentXrayActive = false
+  let touchTeleportArmed = false
+  let bimSheetOpen = false
   let measureState: BimMeasureState = {
     mode: 'off',
     points: [],
@@ -435,6 +438,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
                 📍 Apontamento (N)
               </button>
 
+              <button type="button" class="bim-hud-btn bim-touch-only-btn" data-action="bim-touch-teleport" aria-pressed="false" title="Toque no piso para teleportar (ou dê 2 toques no piso)">
+                🎯 Teleporte
+              </button>
+
               <label class="bim-walk-hud__noclip" title="Atravessar Paredes (Noclip) — desativa colisão e gravidade">
                 <input type="checkbox" data-role="bim-noclip" />
                 <span>Noclip</span>
@@ -464,6 +471,64 @@ export function createBimView(options: BimViewOptions): BimViewController {
               </button>
             </div>
           </div>
+
+          <!-- Pad de Navegação por Toque (Modo 1ª Pessoa em Celular/Tablet) -->
+          <div class="bim-touch-dpad" data-role="bim-touch-dpad" hidden aria-label="Controles de caminhada por toque">
+            <div class="bim-touch-dpad__cross">
+              <button type="button" class="bim-touch-dpad__btn bim-touch-dpad__btn--up" data-touch-walk="forward" aria-label="Avançar">▲</button>
+              <button type="button" class="bim-touch-dpad__btn bim-touch-dpad__btn--left" data-touch-walk="left" aria-label="Esquerda">◀</button>
+              <button type="button" class="bim-touch-dpad__btn bim-touch-dpad__btn--right" data-touch-walk="right" aria-label="Direita">▶</button>
+              <button type="button" class="bim-touch-dpad__btn bim-touch-dpad__btn--down" data-touch-walk="back" aria-label="Recuar">▼</button>
+            </div>
+            <div class="bim-touch-dpad__vert">
+              <button type="button" class="bim-touch-dpad__btn" data-touch-walk="up" aria-label="Subir pavimento">↑</button>
+              <button type="button" class="bim-touch-dpad__btn" data-touch-walk="down" aria-label="Descer pavimento">↓</button>
+            </div>
+          </div>
+
+          <!-- Dock Flutuante Compacto de Toque para 3D (< 1024px) -->
+          <div class="bim-touch-dock p2-no-print" data-role="bim-touch-dock" role="toolbar" aria-label="Ferramentas rápidas 3D">
+            <div class="bim-touch-views-popover" data-role="bim-touch-views-popover" hidden>
+              <button type="button" class="bim-fs-menu-item" data-bim-view="perspective">Perspectiva</button>
+              <button type="button" class="bim-fs-menu-item" data-bim-view="top">Planta / Topo</button>
+              <button type="button" class="bim-fs-menu-item" data-bim-view="front">Frontal</button>
+              <button type="button" class="bim-fs-menu-item" data-bim-view="side">Lateral</button>
+              <button type="button" class="bim-fs-menu-item" data-bim-view="fit">Enquadrar</button>
+              <button type="button" class="bim-fs-menu-item bim-fs-menu-item--accent" data-action="bim-touch-walk-mode">🚶 Passeio 1ª Pessoa</button>
+            </div>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="layers" aria-label="Camadas e Quantitativo">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 17 12 22 22 17"></polyline>
+                <polyline points="2 12 12 17 22 12"></polyline>
+              </svg>
+              <span>Camadas</span>
+            </button>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="measure" disabled aria-label="Medir 3D">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"></path>
+                <path d="m7.5 10.5 2 2"></path>
+                <path d="m10.5 7.5 2 2"></path>
+              </svg>
+              <span>Medir</span>
+            </button>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="annotations" aria-label="Apontamentos 3D">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span>Apont.</span>
+            </button>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="views" aria-expanded="false" aria-label="Vistas 3D">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+              </svg>
+              <span>Vistas</span>
+            </button>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="fullscreen" aria-label="Tela Cheia">
+              <span aria-hidden="true">⛶</span>
+              <span>Tela Cheia</span>
+            </button>
+          </div>
         </div>
         <div class="bim-selection-bar" data-role="bim-selection-bar">
           <span data-role="bim-selection-text">Clique em um elemento 3D ou grupo de quantitativo para inspecionar.</span>
@@ -471,7 +536,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
         </div>
       </div>
 
-      <aside class="bim-sidepanel">
+      <div class="bim-sheet-backdrop" data-role="bim-sheet-backdrop" hidden></div>
+
+      <aside class="bim-sidepanel" data-role="bim-sidepanel">
+        <div class="mobile-sheet-bar">
+          <span class="mobile-sheet-bar__pill" aria-hidden="true"></span>
+          <div class="mobile-sheet-bar__row">
+            <span class="mobile-sheet-bar__title">PAINEL BIM 3D</span>
+            <button type="button" class="mobile-sheet-bar__close" data-action="bim-close-sheet" aria-label="Fechar painel BIM">×</button>
+          </div>
+        </div>
         <div class="bim-side-tabs" role="tablist">
           <button type="button" class="compare-tab is-active" data-bim-tab="quantities" role="tab">Quantitativo</button>
           <button type="button" class="compare-tab" data-bim-tab="properties" role="tab">Propriedades</button>
@@ -510,6 +584,19 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const walkMeasureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-walk-toggle-measure"]')!
   const xrayToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-xray"]')!
   const annotateHereBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-annotate-here"]')!
+  const touchTeleportBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-touch-teleport"]')!
+  const touchDpadEl = root.querySelector<HTMLDivElement>('[data-role="bim-touch-dpad"]')!
+  const touchDockEl = root.querySelector<HTMLDivElement>('[data-role="bim-touch-dock"]')!
+  const touchViewsPopoverEl = root.querySelector<HTMLDivElement>('[data-role="bim-touch-views-popover"]')!
+  const touchLayersBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="layers"]')!
+  const touchMeasureBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="measure"]')!
+  const touchAnnBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="annotations"]')!
+  const touchViewsBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="views"]')!
+  const touchFsBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="fullscreen"]')!
+  const touchWalkModeBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-touch-walk-mode"]')!
+  const bimSidepanelEl = root.querySelector<HTMLElement>('[data-role="bim-sidepanel"]')!
+  const bimSheetBackdropEl = root.querySelector<HTMLDivElement>('[data-role="bim-sheet-backdrop"]')!
+  const bimCloseSheetBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-close-sheet"]')!
   const eyeHeightBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-eye-height]'))
   const shortcutsWrapEl = root.querySelector<HTMLDivElement>('[data-role="bim-shortcuts-wrap"]')!
   const shortcutsBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-walk-shortcuts"]')!
@@ -601,8 +688,22 @@ export function createBimView(options: BimViewOptions): BimViewController {
     fsViewsTriggerBtn.setAttribute('aria-expanded', 'false')
     fsClipMenuEl.hidden = true
     fsClipTriggerBtn.setAttribute('aria-expanded', 'false')
+    touchViewsPopoverEl.hidden = true
+    touchViewsBtn.setAttribute('aria-expanded', 'false')
     shortcutsWrapEl.classList.remove('is-open')
     shortcutsBtn.setAttribute('aria-expanded', 'false')
+  }
+
+  const setBimSheetOpen = (open: boolean, targetTab?: SideTab): void => {
+    if (targetTab) {
+      sideTab = targetTab
+      renderSidePanel()
+    }
+    bimSheetOpen = open
+    bimSidepanelEl.classList.toggle('is-sheet-open', open)
+    bimSheetBackdropEl.hidden = !open
+    touchLayersBtn.classList.toggle('is-active', open && (sideTab === 'quantities' || sideTab === 'properties'))
+    touchAnnBtn.classList.toggle('is-active', open && sideTab === 'annotations')
   }
 
   const getAllActiveAnnotations = (): AnnotationItem[] =>
@@ -1336,6 +1437,8 @@ export function createBimView(options: BimViewOptions): BimViewController {
     fsMeasureToggleBtn.setAttribute('aria-pressed', String(isActive))
     walkMeasureToggleBtn.classList.toggle('is-active', isActive)
     walkMeasureToggleBtn.setAttribute('aria-pressed', String(isActive))
+    touchMeasureBtn.classList.toggle('is-active', isActive)
+    touchMeasureBtn.setAttribute('aria-pressed', String(isActive))
 
     measureHudEl.hidden = !isActive
     if (!isActive) return
@@ -1431,6 +1534,13 @@ export function createBimView(options: BimViewOptions): BimViewController {
       fsWalkToggleBtn.setAttribute('aria-pressed', String(isWalk))
       fsWalkToggleBtn.textContent = isWalk ? '🔄 Órbita 3D' : '🚶 1ª Pessoa'
       walkHudEl.hidden = !isWalk
+      touchDpadEl.hidden = !isWalk
+      touchDockEl.classList.toggle('is-hidden-for-walk', isWalk)
+      if (!isWalk && touchTeleportArmed) {
+        touchTeleportArmed = false
+        touchTeleportBtn.classList.remove('is-active')
+        touchTeleportBtn.setAttribute('aria-pressed', 'false')
+      }
       walkNoclipEl.checked = status.noclip
 
       const sign = status.elevationM >= 0 ? '+' : ''
@@ -2335,8 +2445,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
       fsWalkToggleBtn.disabled = false
       measureToggleBtn.disabled = false
       fsMeasureToggleBtn.disabled = false
+      touchMeasureBtn.disabled = false
       bimViewer.setNavigationMode('orbit')
       bimViewer.setMeasureMode('off')
+      setBimSheetOpen(false)
       renderMaterialCard()
 
       fileMetaEl.textContent = revisionContext
@@ -2442,7 +2554,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
 
   const handleGlobalDocClick = (e: MouseEvent): void => {
     const targetEl = e.target instanceof HTMLElement ? e.target : null
-    if (!targetEl?.closest('.bim-fs-dropdown') && !targetEl?.closest('.bim-shortcuts-wrap')) {
+    if (
+      !targetEl?.closest('.bim-fs-dropdown') &&
+      !targetEl?.closest('.bim-shortcuts-wrap') &&
+      !targetEl?.closest('.bim-touch-dock')
+    ) {
       closeFsPopovers()
     }
     if (
@@ -2454,6 +2570,80 @@ export function createBimView(options: BimViewOptions): BimViewController {
     }
   }
   document.addEventListener('click', handleGlobalDocClick)
+
+  // Eventos do Dock de Toque 3D, Bottom Sheet e D-Pad 1ª Pessoa (< 1024px)
+  bimSheetBackdropEl.addEventListener('click', () => setBimSheetOpen(false))
+  bimCloseSheetBtn.addEventListener('click', () => setBimSheetOpen(false))
+
+  touchLayersBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    const willOpen = !(bimSheetOpen && (sideTab === 'quantities' || sideTab === 'properties'))
+    setBimSheetOpen(willOpen, willOpen ? 'quantities' : undefined)
+  })
+  touchMeasureBtn.addEventListener('click', () => {
+    setBimSheetOpen(false)
+    toggleMeasure3D()
+  })
+  touchAnnBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    const willOpen = !(bimSheetOpen && sideTab === 'annotations')
+    setBimSheetOpen(willOpen, willOpen ? 'annotations' : undefined)
+  })
+  touchViewsBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const willOpen = touchViewsPopoverEl.hidden
+    closeFsPopovers()
+    touchViewsPopoverEl.hidden = !willOpen
+    touchViewsBtn.setAttribute('aria-expanded', String(willOpen))
+  })
+  touchWalkModeBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    setBimSheetOpen(false)
+    toggleWalkNavigation()
+  })
+  touchFsBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    setBimSheetOpen(false)
+    options.onToggleFullscreen?.()
+  })
+
+  touchTeleportBtn.addEventListener('click', () => {
+    touchTeleportArmed = !touchTeleportArmed
+    bimViewer.setTouchTeleportArmed(touchTeleportArmed)
+    touchTeleportBtn.classList.toggle('is-active', touchTeleportArmed)
+    touchTeleportBtn.setAttribute('aria-pressed', String(touchTeleportArmed))
+    if (touchTeleportArmed) {
+      setInfo('Toque em qualquer piso do modelo para teleportar suavemente até lá.', { durationMs: 3200 })
+    }
+  })
+
+  const bindTouchDpadButton = (
+    selector: string,
+    activeInput: { forward?: number; right?: number; vertical?: number },
+    resetInput: { forward?: number; right?: number; vertical?: number }
+  ): void => {
+    const btn = touchDpadEl.querySelector<HTMLButtonElement>(selector)
+    if (!btn) return
+    const start = (ev: Event): void => {
+      ev.preventDefault()
+      btn.classList.add('is-pressed')
+      bimViewer.setTouchWalkInput(activeInput)
+    }
+    const stop = (): void => {
+      btn.classList.remove('is-pressed')
+      bimViewer.setTouchWalkInput(resetInput)
+    }
+    btn.addEventListener('pointerdown', start)
+    btn.addEventListener('pointerup', stop)
+    btn.addEventListener('pointerleave', stop)
+    btn.addEventListener('pointercancel', stop)
+  }
+  bindTouchDpadButton('[data-touch-walk="forward"]', { forward: 1 }, { forward: 0 })
+  bindTouchDpadButton('[data-touch-walk="back"]', { forward: -1 }, { forward: 0 })
+  bindTouchDpadButton('[data-touch-walk="left"]', { right: -1 }, { right: 0 })
+  bindTouchDpadButton('[data-touch-walk="right"]', { right: 1 }, { right: 0 })
+  bindTouchDpadButton('[data-touch-walk="up"]', { vertical: 1 }, { vertical: 0 })
+  bindTouchDpadButton('[data-touch-walk="down"]', { vertical: -1 }, { vertical: 0 })
 
   walkExitBtn.addEventListener('click', () => {
     bimViewer.setNavigationMode('orbit')

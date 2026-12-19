@@ -14132,3 +14132,807 @@
     padding: 12px;
   }
 }
+
+
+/* ============================================================================
+   MOBILE (< 768px) & TABLET (768px–1023px) — IDENTIDADE AZUL DARK BLUEPRINT
+   (Desktop >= 1024px permanece 100% preservado)
+   ============================================================================ */
+
+/* Blindagem global contra rolagem horizontal e gestos nativos nos canvases */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.app-shell {
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+.bim-webgl-canvas,
+.viewport__canvas {
+  touch-action: none;
+}
+
+.bim-viewport-host.is-teleport-armed,
+.bim-viewport-host.is-teleport-armed canvas {
+  cursor: crosshair !important;
+}
+
+/* Elementos exclusivos de Mobile/Tablet permanecem ocultos no Desktop */
+.mobile-tab-bar,
+.mobile-more-sheet,
+.mobile-sheet-backdrop,
+.mobile-sheet-bar,
+.viewer-touch-dock,
+.bim-touch-dock,
+.cad-sheet-backdrop,
+.bim-sheet-backdrop,
+.bim-touch-only-btn,
+.bim-touch-dpad {
+  display: none;
+}
+
+/* Garante controles de toque no Passeio 1ª Pessoa em qualquer dispositivo touch (ex.: iPad Pro) */
+@media (pointer: coarse) {
+  .bim-touch-only-btn {
+    display: inline-flex;
+  }
+
+  .bim-touch-dpad:not([hidden]) {
+    display: flex;
+  }
+}
+
+/* ── Tablet & Mobile (< 1024px): Visualizador CAD/BIM 100% tela + Dock + Bottom Sheets ── */
+@media (max-width: 1023px) {
+  /* Alvos de toque confortáveis (>= 40px) em formulários e telas de gestão */
+  .p2-workspace input[type='text'],
+  .p2-workspace input[type='search'],
+  .p2-workspace input[type='email'],
+  .p2-workspace input[type='password'],
+  .p2-workspace input[type='number'],
+  .p2-workspace input[type='date'],
+  .p2-workspace select,
+  .p2-workspace .btn-primary-tech,
+  .p2-workspace .btn-ghost-tech,
+  .p2-workspace .btn-back-tech,
+  .p2-workspace .btn-open-cad,
+  .p2-workspace .pm-filter-select,
+  .p2-workspace .pm-search-input-field,
+  .p2-workspace .platform-select,
+  .p2-workspace .compare-btn {
+    min-height: 40px;
+  }
+
+  /* Rolagem horizontal isolada dentro dos containers de tabela (nunca na página) */
+  .folders-section-card,
+  .p2-table-wrap,
+  .table-scroll-wrap,
+  .admin-table-wrap,
+  .report-table-wrap,
+  .deliveries-table-wrap,
+  .budget-table-wrap,
+  .pm-docs-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  .sub-tabs-bar {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .sub-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sub-tabs-bar button {
+    flex-shrink: 0;
+    min-height: 40px;
+  }
+
+  /* Barra de arraste e fechar dos Bottom Sheets */
+  .mobile-sheet-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px 10px;
+    border-bottom: 1px solid rgba(147, 197, 253, 0.16);
+    background: rgba(10, 24, 48, 0.92);
+    flex-shrink: 0;
+  }
+
+  .mobile-sheet-bar__pill {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.45);
+  }
+
+  .mobile-sheet-bar__row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mobile-sheet-bar__title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #facc15;
+  }
+
+  .mobile-sheet-bar__close {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f8fafc;
+    font-size: 20px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  /* ── Visualizador 2D CAD / PDF: Canvas 100% + Bottom Sheets + Dock Flutuante ── */
+  .workspace {
+    display: block !important;
+    position: relative;
+    width: 100%;
+    max-width: 100vw;
+    overflow: hidden;
+  }
+
+  .workspace > .viewport {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+  }
+
+  .workspace > .sidebar.side-dock,
+  .workspace > .inspector-column {
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100vw !important;
+    height: 74dvh !important;
+    max-height: 78dvh !important;
+    z-index: 95;
+    margin: 0 !important;
+    border-radius: 16px 16px 0 0;
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    border-top: 2px solid #facc15;
+    background: rgba(6, 16, 34, 0.97) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 -18px 46px rgba(2, 8, 20, 0.78);
+    transform: translateY(106%);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    display: flex !important;
+    flex-direction: column;
+    overflow-y: auto;
+    pointer-events: none;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .app-shell.is-cad-sheet-left .workspace > .sidebar.side-dock,
+  .app-shell.is-cad-sheet-right .workspace > .inspector-column {
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .cad-sheet-backdrop:not([hidden]),
+  .bim-sheet-backdrop:not([hidden]) {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(2, 8, 20, 0.62);
+    backdrop-filter: blur(2px);
+  }
+
+  /* Dock Flutuante de Toque (2D CAD e 3D BIM) */
+  .viewer-touch-dock,
+  .bim-touch-dock {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    z-index: 80;
+    max-width: calc(100vw - 16px);
+    padding: 5px 6px;
+    border-radius: 14px;
+    background: rgba(6, 16, 34, 0.92);
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    border-top: 1.5px solid rgba(250, 204, 21, 0.65);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 14px 36px rgba(2, 8, 20, 0.72);
+  }
+
+  .bim-touch-dock.is-hidden-for-walk {
+    display: none !important;
+  }
+
+  .viewer-touch-dock__btn {
+    min-width: 58px;
+    min-height: 44px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #dbeafe;
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 600;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .viewer-touch-dock__btn:hover:not(:disabled),
+  .viewer-touch-dock__btn:active:not(:disabled) {
+    background: rgba(29, 99, 200, 0.3);
+    color: #ffffff;
+  }
+
+  .viewer-touch-dock__btn.is-active {
+    background: rgba(250, 204, 21, 0.18);
+    border-color: rgba(250, 204, 21, 0.65);
+    color: #fef08a;
+  }
+
+  .viewer-touch-dock__btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  /* Mantém HUD de coordenadas 2D acima do Dock de Toque sem colisão */
+  .app-shell.is-viewer-active .coord-hud,
+  .app-shell.is-viewer-active .viewport-nav-hud {
+    bottom: calc(76px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .app-shell.is-viewer-active .tool-mode-bar {
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .app-shell.is-viewer-active .tool-mode-bar__actions {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  /* ── Visualizador 3D BIM: Canvas 100% + Bottom Sheet + Touch Dock + 1ª Pessoa ── */
+  .bim-topbar {
+    padding: 8px 10px !important;
+    gap: 8px !important;
+    flex-wrap: wrap;
+  }
+
+  .bim-topbar__views,
+  .bim-topbar__clip {
+    display: none !important;
+  }
+
+  .bim-workspace {
+    display: flex !important;
+    flex-direction: column !important;
+    grid-template-columns: 1fr !important;
+    position: relative;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .bim-viewport-card {
+    flex: 1 1 auto;
+    min-height: calc(100dvh - 150px);
+  }
+
+  .bim-selection-bar {
+    display: none !important;
+  }
+
+  .bim-sidepanel {
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100vw !important;
+    height: 74dvh !important;
+    max-height: 78dvh !important;
+    z-index: 95;
+    border-radius: 16px 16px 0 0;
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    border-top: 2px solid #facc15;
+    background: rgba(6, 16, 34, 0.97) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 -18px 46px rgba(2, 8, 20, 0.78);
+    transform: translateY(106%);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    display: flex !important;
+    flex-direction: column;
+    pointer-events: none;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .bim-sidepanel.is-sheet-open {
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .bim-touch-views-popover {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    right: 12px;
+    min-width: 185px;
+    padding: 6px;
+    border-radius: 12px;
+    background: rgba(6, 16, 34, 0.96);
+    border: 1px solid rgba(147, 197, 253, 0.3);
+    border-top: 2px solid #facc15;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 14px 36px rgba(2, 8, 20, 0.78);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 85;
+  }
+
+  .bim-touch-views-popover[hidden] {
+    display: none !important;
+  }
+
+  .bim-touch-views-popover .bim-fs-menu-item {
+    min-height: 38px;
+    font-size: 12.5px;
+    text-align: left;
+    padding: 0 12px;
+  }
+
+  .bim-fs-menu-item--accent {
+    border-top: 1px solid rgba(147, 197, 253, 0.18);
+    margin-top: 2px;
+    padding-top: 4px;
+    color: #fef08a !important;
+    font-weight: 700 !important;
+  }
+
+  /* Controles de Toque 1ª Pessoa (D-Pad + Botão Teleporte) */
+  .bim-touch-only-btn {
+    display: inline-flex;
+  }
+
+  .bim-touch-dpad:not([hidden]) {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    position: absolute;
+    left: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    z-index: 25;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .bim-touch-dpad__cross {
+    display: grid;
+    grid-template-columns: repeat(3, 40px);
+    grid-template-rows: repeat(3, 40px);
+    gap: 3px;
+  }
+
+  .bim-touch-dpad__btn--up {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .bim-touch-dpad__btn--left {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .bim-touch-dpad__btn--right {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  .bim-touch-dpad__btn--down {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .bim-touch-dpad__vert {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .bim-touch-dpad__btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    border: 1px solid rgba(147, 197, 253, 0.32);
+    background: rgba(6, 16, 34, 0.84);
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: none;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 16px rgba(2, 8, 20, 0.52);
+  }
+
+  .bim-touch-dpad__btn.is-pressed,
+  .bim-touch-dpad__btn:active {
+    background: rgba(250, 204, 21, 0.28);
+    border-color: #facc15;
+    color: #fef08a;
+  }
+
+  /* Evita sobreposição de HUDs flutuantes do 3D em telas estreitas */
+  .bim-measure-hud {
+    max-width: calc(100vw - 24px) !important;
+    left: 12px !important;
+    right: 12px;
+  }
+
+  .bim-mat-dock {
+    top: 12px !important;
+    right: 10px !important;
+    max-width: calc(100vw - 20px);
+  }
+
+  .bim-walk-hud {
+    max-width: calc(100vw - 16px);
+    bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .bim-walk-hud__top {
+    flex-wrap: nowrap;
+  }
+
+  .bim-fs-pill {
+    max-width: calc(100vw - 16px);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Topbar mais enxuta em tablet/mobile */
+  .topbar__center {
+    display: none !important;
+  }
+
+  .topbar-perf-btn span:last-child,
+  .topbar-fullscreen-btn span:last-child {
+    display: none;
+  }
+}
+
+/* ── Mobile Phone (< 768px): Tab Bar Inferior Fixa (60px) + Menu "Mais" + Grids 1 Coluna ── */
+@media (max-width: 767px) {
+  .topbar {
+    padding: 0 10px !important;
+    gap: 6px !important;
+    min-height: 54px;
+  }
+
+  /* Substitui a barra de navegação horizontal do topo pela Tab Bar inferior fixa */
+  .topbar .app-view-nav {
+    display: none !important;
+  }
+
+  .topbar .brand__sub,
+  .topbar .topbar-user__role,
+  .topbar [data-action='toggle-sidebar'],
+  .topbar [data-action='toggle-inspector'],
+  .topbar [data-role='open-file-label'] {
+    display: none !important;
+  }
+
+  .topbar .brand__title {
+    font-size: 13px;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-user__name {
+    max-width: 84px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+
+  .topbar-user__logout {
+    min-height: 34px;
+    padding: 0 9px;
+  }
+
+  /* Em telas de gestão mobile, oculta statusbar inferior para dar espaço à Tab Bar */
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .statusbar {
+    display: none !important;
+  }
+
+  .p2-workspace {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom)) !important;
+  }
+
+  /* Tab Bar Inferior Fixa (60px + safe-area) */
+  .mobile-tab-bar:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(60px + env(safe-area-inset-bottom));
+    padding: 0 4px env(safe-area-inset-bottom);
+    z-index: 88;
+    background: rgba(6, 16, 34, 0.96);
+    border-top: 1px solid rgba(147, 197, 253, 0.22);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 -10px 28px rgba(2, 8, 20, 0.65);
+  }
+
+  .app-shell.is-fullscreen-mode .mobile-tab-bar {
+    display: none !important;
+  }
+
+  .mobile-tab-bar__btn {
+    height: 100%;
+    min-height: 52px;
+    border: 0;
+    background: transparent;
+    color: #93c5fd;
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    position: relative;
+    padding: 4px 2px;
+    transition: color 140ms ease, background 140ms ease;
+  }
+
+  .mobile-tab-bar__btn.is-active,
+  .mobile-tab-bar__btn.is-open {
+    color: #fef08a;
+  }
+
+  .mobile-tab-bar__btn.is-active::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 18%;
+    right: 18%;
+    height: 2.5px;
+    border-radius: 0 0 3px 3px;
+    background: #facc15;
+  }
+
+  .mobile-tab-bar__icon-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-tab-badge {
+    position: absolute;
+    top: -5px;
+    right: -10px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #facc15;
+    color: #06101e;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-tab-badge[hidden] {
+    display: none !important;
+  }
+
+  /* Gaveta Bottom Sheet "Mais" (Módulos adicionais) */
+  .mobile-sheet-backdrop:not([hidden]) {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 91;
+    background: rgba(2, 8, 20, 0.62);
+    backdrop-filter: blur(2px);
+  }
+
+  .mobile-more-sheet:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(60px + env(safe-area-inset-bottom));
+    z-index: 94;
+    padding: 10px 14px 16px;
+    border-radius: 16px 16px 0 0;
+    background: rgba(7, 18, 36, 0.98);
+    border-top: 2px solid #facc15;
+    border-left: 1px solid rgba(147, 197, 253, 0.22);
+    border-right: 1px solid rgba(147, 197, 253, 0.22);
+    box-shadow: 0 -16px 40px rgba(2, 8, 20, 0.78);
+  }
+
+  .mobile-more-sheet > .mobile-sheet-bar__pill {
+    align-self: center;
+  }
+
+  .mobile-more-sheet__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mobile-more-sheet__title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #facc15;
+  }
+
+  .mobile-more-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .mobile-more-tile {
+    min-height: 48px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(147, 197, 253, 0.22);
+    background: rgba(15, 32, 60, 0.65);
+    color: #f8fafc;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .mobile-more-tile[hidden] {
+    display: none !important;
+  }
+
+  .mobile-more-tile.is-active {
+    background: rgba(29, 99, 200, 0.34);
+    border-color: #facc15;
+    color: #fef08a;
+  }
+
+  .mobile-more-tile__icon {
+    font-size: 16px;
+    width: 22px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  /* Adaptação ergonômica dos módulos de gestão no celular (< 768px) */
+  .p2-header,
+  .context-strip,
+  .page-header-box,
+  .pm-page-header,
+  .folders-toolbar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .pm-header-actions,
+  .p2-header__left,
+  .p2-header__right {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pm-search-box,
+  .pm-filter-select,
+  .p2-obra-picker {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+
+  .pm-kpi-strip,
+  .kpi-strip,
+  .report-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .kanban-board {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+  }
+
+  .kanban-col {
+    min-height: 220px !important;
+  }
+
+  .param-form-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .markers-workspace {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .viewer-touch-dock,
+  .bim-touch-dock {
+    width: calc(100vw - 14px);
+    justify-content: space-between;
+    padding: 4px 5px;
+    gap: 2px;
+  }
+
+  .viewer-touch-dock__btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 5px 4px;
+    font-size: 10px;
+  }
+}

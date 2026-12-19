@@ -48,6 +48,7 @@ export interface Phase2WorkspaceOptions {
   onOpenAnnotationTarget?: (target: AnnotationFocusTarget) => void
   onPendingCountChange?: (count: number) => void
   onRequestLogin: () => void
+  onToggleFullscreen?: () => void
   onExitFullscreen?: () => void
   onViewChanged?: (view: AppViewMode) => void
   onStatusMessage?: (message: string) => void
@@ -258,6 +259,7 @@ export function createPhase2Workspace(
       }
       options.onNavigateView?.('projects')
     },
+    onToggleFullscreen: options.onToggleFullscreen,
     onExitFullscreen: options.onExitFullscreen,
     onStatusMessage: options.onStatusMessage
   })

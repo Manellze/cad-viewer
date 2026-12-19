@@ -97,12 +97,32 @@ export function createAppShell(
   const root = document.createElement('div')
   root.className = 'app-shell'
 
+  const isTouchViewport = (): boolean => window.matchMedia('(max-width: 1023px)').matches
+  let activeCadSheet: 'none' | 'left' | 'right' = 'none'
+
+  const setCadSheet = (sheet: 'none' | 'left' | 'right'): void => {
+    activeCadSheet = sheet
+    root.classList.toggle('is-cad-sheet-left', sheet === 'left')
+    root.classList.toggle('is-cad-sheet-right', sheet === 'right')
+    cadSheetBackdrop.hidden = sheet === 'none'
+    cadTouchLayersBtn.classList.toggle('is-active', sheet === 'left')
+    cadTouchAnnBtn.classList.toggle('is-active', sheet === 'right')
+  }
+
   const handleToggleSidebar = (): void => {
+    if (isTouchViewport()) {
+      setCadSheet(activeCadSheet === 'left' ? 'none' : 'left')
+      return
+    }
     const { sidebarOpen } = store.getState()
     store.setState({ sidebarOpen: !sidebarOpen })
   }
 
   const handleToggleInspector = (): void => {
+    if (isTouchViewport()) {
+      setCadSheet(activeCadSheet === 'right' ? 'none' : 'right')
+      return
+    }
     const { inspectorOpen } = store.getState()
     store.setState({ inspectorOpen: !inspectorOpen })
   }
@@ -247,9 +267,225 @@ export function createAppShell(
   const viewerShortcutsHelpBtn = toolHeader.querySelector<HTMLButtonElement>('[data-action="viewer-shortcuts-help"]')!
   const viewerCloseTabBtn = toolHeader.querySelector<HTMLButtonElement>('[data-action="viewer-close-tab"]')!
 
+  // Cabeçalho mobile de Bottom Sheet para os painéis do Visualizador 2D (< 1024px)
+  const leftSheetHandle = document.createElement('div')
+  leftSheetHandle.className = 'mobile-sheet-bar'
+  leftSheetHandle.innerHTML = `
+    <span class="mobile-sheet-bar__pill" aria-hidden="true"></span>
+    <div class="mobile-sheet-bar__row">
+      <span class="mobile-sheet-bar__title">CAMADAS &amp; DOCUMENTO</span>
+      <button type="button" class="mobile-sheet-bar__close" data-action="close-cad-sheet" aria-label="Fechar painel">×</button>
+    </div>
+  `
+  sidebar.element.prepend(leftSheetHandle)
+
+  const rightSheetHandle = document.createElement('div')
+  rightSheetHandle.className = 'mobile-sheet-bar'
+  rightSheetHandle.innerHTML = `
+    <span class="mobile-sheet-bar__pill" aria-hidden="true"></span>
+    <div class="mobile-sheet-bar__row">
+      <span class="mobile-sheet-bar__title">PROPRIEDADES &amp; APONTAMENTOS</span>
+      <button type="button" class="mobile-sheet-bar__close" data-action="close-cad-sheet" aria-label="Fechar painel">×</button>
+    </div>
+  `
+  inspectorColumn.prepend(rightSheetHandle)
+
+  const cadSheetBackdrop = document.createElement('div')
+  cadSheetBackdrop.className = 'cad-sheet-backdrop'
+  cadSheetBackdrop.hidden = true
+
+  // Dock flutuante compacto de toque no rodapé do Visualizador 2D (< 1024px)
+  const cadTouchDock = document.createElement('div')
+  cadTouchDock.className = 'viewer-touch-dock p2-no-print'
+  cadTouchDock.setAttribute('role', 'toolbar')
+  cadTouchDock.setAttribute('aria-label', 'Ferramentas rápidas do visualizador')
+  cadTouchDock.innerHTML = `
+    <button type="button" class="viewer-touch-dock__btn" data-touch-cad="layers" aria-label="Camadas">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+        <polyline points="2 17 12 22 22 17"></polyline>
+        <polyline points="2 12 12 17 22 12"></polyline>
+      </svg>
+      <span>Camadas</span>
+    </button>
+    <button type="button" class="viewer-touch-dock__btn" data-touch-cad="measure" aria-label="Medir">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"></path>
+        <path d="m7.5 10.5 2 2"></path>
+        <path d="m10.5 7.5 2 2"></path>
+        <path d="m13.5 4.5 2 2"></path>
+      </svg>
+      <span>Medir</span>
+    </button>
+    <button type="button" class="viewer-touch-dock__btn" data-touch-cad="annotations" aria-label="Apontamentos e Propriedades">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      </svg>
+      <span>Apont.</span>
+    </button>
+    <button type="button" class="viewer-touch-dock__btn" data-touch-cad="fit" aria-label="Enquadrar desenho">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <polyline points="9 21 3 21 3 15"></polyline>
+        <line x1="21" y1="3" x2="14" y2="10"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+      <span>Ajustar</span>
+    </button>
+    <button type="button" class="viewer-touch-dock__btn" data-touch-cad="fullscreen" aria-label="Tela Cheia">
+      <span data-role="cad-touch-fs-icon" aria-hidden="true">⛶</span>
+      <span data-role="cad-touch-fs-label">Tela Cheia</span>
+    </button>
+  `
+  const cadTouchLayersBtn = cadTouchDock.querySelector<HTMLButtonElement>('[data-touch-cad="layers"]')!
+  const cadTouchMeasureBtn = cadTouchDock.querySelector<HTMLButtonElement>('[data-touch-cad="measure"]')!
+  const cadTouchAnnBtn = cadTouchDock.querySelector<HTMLButtonElement>('[data-touch-cad="annotations"]')!
+  const cadTouchFitBtn = cadTouchDock.querySelector<HTMLButtonElement>('[data-touch-cad="fit"]')!
+  const cadTouchFsBtn = cadTouchDock.querySelector<HTMLButtonElement>('[data-touch-cad="fullscreen"]')!
+  const cadTouchFsIcon = cadTouchDock.querySelector<HTMLSpanElement>('[data-role="cad-touch-fs-icon"]')!
+  const cadTouchFsLabel = cadTouchDock.querySelector<HTMLSpanElement>('[data-role="cad-touch-fs-label"]')!
+
   const workspace = document.createElement('div')
   workspace.className = 'workspace'
-  workspace.append(sidebar.element, viewport.element, inspectorColumn)
+  workspace.append(sidebar.element, viewport.element, inspectorColumn, cadSheetBackdrop, cadTouchDock)
+
+  // Tab Bar inferior fixa para Mobile (< 768px) + Gaveta "Mais"
+  let mobileProjectsFocus: 'obras' | 'pastas' = 'obras'
+  let mobileMoreOpen = false
+
+  const mobileSheetBackdrop = document.createElement('div')
+  mobileSheetBackdrop.className = 'mobile-sheet-backdrop p2-no-print'
+  mobileSheetBackdrop.hidden = true
+
+  const mobileMoreSheet = document.createElement('div')
+  mobileMoreSheet.className = 'mobile-more-sheet p2-no-print'
+  mobileMoreSheet.setAttribute('role', 'dialog')
+  mobileMoreSheet.setAttribute('aria-label', 'Mais módulos da plataforma')
+  mobileMoreSheet.hidden = true
+  mobileMoreSheet.innerHTML = `
+    <div class="mobile-sheet-bar__pill" aria-hidden="true"></div>
+    <div class="mobile-more-sheet__head">
+      <span class="mobile-more-sheet__title">MÓDULOS DA PLATAFORMA</span>
+      <button type="button" class="mobile-sheet-bar__close" data-action="close-mobile-more" aria-label="Fechar menu">×</button>
+    </div>
+    <div class="mobile-more-grid">
+      <button type="button" class="mobile-more-tile" data-mobile-view="approvals">
+        <span class="mobile-more-tile__icon" aria-hidden="true">✓</span>
+        <span>Autorizações</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="schedules">
+        <span class="mobile-more-tile__icon" aria-hidden="true">📅</span>
+        <span>Entregas</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="budget">
+        <span class="mobile-more-tile__icon" aria-hidden="true">🧮</span>
+        <span>Orçamento</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="reports">
+        <span class="mobile-more-tile__icon" aria-hidden="true">📊</span>
+        <span>Relatórios</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="markups">
+        <span class="mobile-more-tile__icon" aria-hidden="true">🖍</span>
+        <span>Marcações</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="viewer">
+        <span class="mobile-more-tile__icon" aria-hidden="true">📐</span>
+        <span>Visualizador</span>
+      </button>
+      <button type="button" class="mobile-more-tile" data-mobile-view="users" data-role="mobile-nav-admin" hidden>
+        <span class="mobile-more-tile__icon" aria-hidden="true">⚙</span>
+        <span>Administração</span>
+      </button>
+    </div>
+  `
+  const mobileAdminTileBtn = mobileMoreSheet.querySelector<HTMLButtonElement>('[data-role="mobile-nav-admin"]')!
+  const mobileMoreTiles = Array.from(mobileMoreSheet.querySelectorAll<HTMLButtonElement>('[data-mobile-view]'))
+
+  const mobileTabBar = document.createElement('nav')
+  mobileTabBar.className = 'mobile-tab-bar p2-no-print'
+  mobileTabBar.dataset.role = 'mobile-tab-bar'
+  mobileTabBar.setAttribute('aria-label', 'Navegação principal mobile')
+  mobileTabBar.innerHTML = `
+    <button type="button" class="mobile-tab-bar__btn" data-mobile-tab="obras" aria-label="Obras">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <path d="M3 21h18"></path>
+        <path d="M5 21V7l8-4v18"></path>
+        <path d="M19 21V11l-6-4"></path>
+      </svg>
+      <span>Obras</span>
+    </button>
+    <button type="button" class="mobile-tab-bar__btn" data-mobile-tab="pastas" aria-label="Pastas">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"></path>
+      </svg>
+      <span>Pastas</span>
+    </button>
+    <button type="button" class="mobile-tab-bar__btn" data-mobile-tab="inbox" aria-label="Pendências">
+      <span class="mobile-tab-bar__icon-wrap">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        <span class="mobile-tab-badge" data-role="mobile-inbox-badge" hidden>0</span>
+      </span>
+      <span>Pendências</span>
+    </button>
+    <button type="button" class="mobile-tab-bar__btn" data-mobile-tab="kanban" aria-label="Kanban">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+        <rect x="3" y="3" width="5" height="18" rx="1"></rect>
+        <rect x="10" y="3" width="5" height="12" rx="1"></rect>
+        <rect x="17" y="3" width="4" height="16" rx="1"></rect>
+      </svg>
+      <span>Kanban</span>
+    </button>
+    <button type="button" class="mobile-tab-bar__btn" data-mobile-tab="more" aria-expanded="false" aria-label="Mais módulos">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.5"></circle>
+        <circle cx="12" cy="12" r="1.5"></circle>
+        <circle cx="19" cy="12" r="1.5"></circle>
+      </svg>
+      <span>Mais</span>
+    </button>
+  `
+  const mobileTabButtons = Array.from(mobileTabBar.querySelectorAll<HTMLButtonElement>('[data-mobile-tab]'))
+  const mobileInboxBadgeEl = mobileTabBar.querySelector<HTMLSpanElement>('[data-role="mobile-inbox-badge"]')!
+  const mobileMoreTabBtn = mobileTabBar.querySelector<HTMLButtonElement>('[data-mobile-tab="more"]')!
+
+  const MORE_VIEWS = new Set<AppViewMode>([
+    'approvals',
+    'schedules',
+    'budget',
+    'reports',
+    'markups',
+    'viewer',
+    'users'
+  ])
+
+  const setMobileMoreOpen = (open: boolean): void => {
+    mobileMoreOpen = open
+    mobileMoreSheet.hidden = !open
+    mobileSheetBackdrop.hidden = !open
+    mobileMoreTabBtn.setAttribute('aria-expanded', String(open))
+    mobileMoreTabBtn.classList.toggle('is-open', open)
+  }
+
+  const syncMobileTabState = (view: AppViewMode): void => {
+    for (const btn of mobileTabButtons) {
+      const tab = btn.dataset.mobileTab
+      let active = false
+      if (tab === 'obras') active = view === 'projects' && mobileProjectsFocus === 'obras'
+      else if (tab === 'pastas') active = view === 'projects' && mobileProjectsFocus === 'pastas'
+      else if (tab === 'inbox') active = view === 'inbox'
+      else if (tab === 'kanban') active = view === 'kanban'
+      else if (tab === 'more') active = MORE_VIEWS.has(view)
+      btn.classList.toggle('is-active', active)
+      btn.setAttribute('aria-current', active ? 'page' : 'false')
+    }
+    for (const tile of mobileMoreTiles) {
+      tile.classList.toggle('is-active', tile.dataset.mobileView === view)
+    }
+  }
 
   const loginView = createLoginView({
     onAuthenticated: (auth) => options.onAuthenticated?.(auth)
@@ -264,15 +500,28 @@ export function createAppShell(
       workspace.hidden = true
       phase2Workspace.element.hidden = true
       statusbar.element.hidden = true
+      mobileTabBar.hidden = true
+      setMobileMoreOpen(false)
+      setCadSheet('none')
       return
     }
     topbar.element.hidden = false
     statusbar.element.hidden = false
     root.classList.toggle('is-bim-active', view === 'bim')
     const isViewer = view === 'viewer'
+    const isImmersiveTool = isViewer || view === 'bim' || view === 'compare'
+    root.classList.toggle('is-viewer-active', isViewer)
+    mobileTabBar.hidden = isImmersiveTool
+    if (isImmersiveTool) {
+      setMobileMoreOpen(false)
+    }
+    if (!isViewer) {
+      setCadSheet('none')
+    }
     toolHeader.hidden = !isViewer
     workspace.hidden = !isViewer
     statusbar.setMode(isViewer ? 'viewer' : 'management')
+    syncMobileTabState(view)
     if (view === 'bim') {
       topbar.zoomToFitButton.disabled = false
       topbar.zoomToFitButton.title = 'Zoom to Fit — enquadrar modelo 3D BIM'
@@ -373,6 +622,8 @@ export function createAppShell(
     },
     onPendingCountChange: (count) => {
       topbar.setPendingCount(count)
+      mobileInboxBadgeEl.hidden = count <= 0
+      mobileInboxBadgeEl.textContent = count > 99 ? '99+' : String(count)
     },
     onRequestLogin: () => {
       showLoginScreen()
@@ -387,6 +638,9 @@ export function createAppShell(
     hideBusy: () => {
       viewport.busyOverlay.hide()
     },
+    onToggleFullscreen: () => {
+      handleToggleFullscreenClick()
+    },
     onExitFullscreen: () => {
       if (isFullscreenActive) {
         void exitFullscreen()
@@ -394,6 +648,7 @@ export function createAppShell(
     },
     onViewChanged: (view) => {
       root.classList.toggle('is-bim-active', view === 'bim')
+      mobileTabBar.hidden = view === 'viewer' || view === 'bim' || view === 'compare'
     }
   })
 
@@ -433,10 +688,96 @@ export function createAppShell(
     workspace,
     phase2Workspace.element,
     statusbar.element,
+    mobileSheetBackdrop,
+    mobileMoreSheet,
+    mobileTabBar,
     viewport.busyOverlay.element
   )
   applyShellVisibility(activeAppView)
   mountTarget.replaceChildren(root)
+
+  // Eventos da Tab Bar Mobile e Gaveta "Mais"
+  const handleMobileTabClick = (event: MouseEvent): void => {
+    const btn = event.currentTarget as HTMLButtonElement | null
+    const tab = btn?.dataset.mobileTab
+    if (!tab) return
+    if (tab === 'more') {
+      setMobileMoreOpen(!mobileMoreOpen)
+      return
+    }
+    setMobileMoreOpen(false)
+    if (tab === 'obras') {
+      mobileProjectsFocus = 'obras'
+      setAppView('projects')
+      window.requestAnimationFrame(() => {
+        const obrasCol = phase2Workspace.element.querySelector<HTMLElement>('.md-obras-col')
+        obrasCol?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+      return
+    }
+    if (tab === 'pastas') {
+      mobileProjectsFocus = 'pastas'
+      setAppView('projects')
+      window.requestAnimationFrame(() => {
+        const docsEl = phase2Workspace.element.querySelector<HTMLElement>('[data-role="pm-level-docs"]:not([hidden])')
+        const foldersEl = phase2Workspace.element.querySelector<HTMLElement>('[data-role="pm-level-folders"]')
+        ;(docsEl ?? foldersEl)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+      return
+    }
+    if (tab === 'inbox' || tab === 'kanban') {
+      setAppView(tab)
+    }
+  }
+  for (const btn of mobileTabButtons) {
+    btn.addEventListener('click', handleMobileTabClick)
+  }
+
+  const handleMobileMoreTileClick = (event: MouseEvent): void => {
+    const btn = event.currentTarget as HTMLButtonElement | null
+    const nextView = btn?.dataset.mobileView as AppViewMode | undefined
+    if (!nextView) return
+    setMobileMoreOpen(false)
+    setAppView(nextView)
+  }
+  for (const tile of mobileMoreTiles) {
+    tile.addEventListener('click', handleMobileMoreTileClick)
+  }
+
+  const closeMobileMoreBtn = mobileMoreSheet.querySelector<HTMLButtonElement>('[data-action="close-mobile-more"]')
+  const handleCloseMobileMore = (): void => setMobileMoreOpen(false)
+  closeMobileMoreBtn?.addEventListener('click', handleCloseMobileMore)
+  mobileSheetBackdrop.addEventListener('click', handleCloseMobileMore)
+
+  // Eventos do Dock de Toque e Bottom Sheets do Visualizador 2D CAD (< 1024px)
+  const handleCloseCadSheet = (): void => setCadSheet('none')
+  cadSheetBackdrop.addEventListener('click', handleCloseCadSheet)
+  leftSheetHandle
+    .querySelector<HTMLButtonElement>('[data-action="close-cad-sheet"]')
+    ?.addEventListener('click', handleCloseCadSheet)
+  rightSheetHandle
+    .querySelector<HTMLButtonElement>('[data-action="close-cad-sheet"]')
+    ?.addEventListener('click', handleCloseCadSheet)
+
+  cadTouchLayersBtn.addEventListener('click', () => {
+    sidebar.setActiveTab('layers')
+    setCadSheet(activeCadSheet === 'left' ? 'none' : 'left')
+  })
+  cadTouchMeasureBtn.addEventListener('click', () => {
+    setCadSheet('none')
+    options.onToggleMeasure?.()
+  })
+  cadTouchAnnBtn.addEventListener('click', () => {
+    setInspectorTab('annotations')
+    setCadSheet(activeCadSheet === 'right' ? 'none' : 'right')
+  })
+  cadTouchFitBtn.addEventListener('click', () => {
+    options.onZoomToFit?.()
+  })
+  cadTouchFsBtn.addEventListener('click', () => {
+    setCadSheet('none')
+    handleToggleFullscreenClick()
+  })
 
   const handleOpenFileClick = (): void => {
     if (store.getState().status === 'loading') {
@@ -512,6 +853,9 @@ export function createAppShell(
     const labelEl = topbar.fullscreenButton.querySelector<HTMLSpanElement>('[data-role="fullscreen-label"]')
     if (iconEl) iconEl.textContent = active ? '🗗' : '⛶'
     if (labelEl) labelEl.textContent = active ? 'Sair da Tela Cheia' : 'Tela Cheia'
+    cadTouchFsBtn.classList.toggle('is-active', active)
+    cadTouchFsIcon.textContent = active ? '🗗' : '⛶'
+    cadTouchFsLabel.textContent = active ? 'Sair' : 'Tela Cheia'
     window.requestAnimationFrame(() => {
       window.dispatchEvent(new Event('resize'))
     })
@@ -569,8 +913,18 @@ export function createAppShell(
   }
 
   const handleFullscreenEscape = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && isFullscreenActive && !document.fullscreenElement) {
-      void exitFullscreen()
+    if (e.key === 'Escape') {
+      if (mobileMoreOpen) {
+        setMobileMoreOpen(false)
+        return
+      }
+      if (activeCadSheet !== 'none') {
+        setCadSheet('none')
+        return
+      }
+      if (isFullscreenActive && !document.fullscreenElement) {
+        void exitFullscreen()
+      }
     }
   }
 
@@ -600,6 +954,9 @@ export function createAppShell(
 
     workspace.classList.toggle('workspace--sidebar-collapsed', !state.sidebarOpen)
     workspace.classList.toggle('workspace--inspector-collapsed', !state.inspectorOpen)
+    cadTouchMeasureBtn.classList.toggle('is-active', state.activeTool === 'measure')
+    cadTouchMeasureBtn.disabled = !hasDocument || isBusy
+    cadTouchFitBtn.disabled = !hasDocument || isBusy
     topbar.update(state)
     if (activeAppView === 'bim') {
       topbar.zoomToFitButton.disabled = false
@@ -675,6 +1032,15 @@ export function createAppShell(
     for (const btn of topbar.viewNavButtons) {
       btn.removeEventListener('click', handleViewNavClick)
     }
+    for (const btn of mobileTabButtons) {
+      btn.removeEventListener('click', handleMobileTabClick)
+    }
+    for (const tile of mobileMoreTiles) {
+      tile.removeEventListener('click', handleMobileMoreTileClick)
+    }
+    closeMobileMoreBtn?.removeEventListener('click', handleCloseMobileMore)
+    mobileSheetBackdrop.removeEventListener('click', handleCloseMobileMore)
+    cadSheetBackdrop.removeEventListener('click', handleCloseCadSheet)
     topbar.logoutButton.removeEventListener('click', handleLogoutClick)
     topbar.fileInput.removeEventListener('change', handleFileInputChange)
     viewport.dismissNoticeButton.removeEventListener('click', handleDismissNotice)
@@ -700,8 +1066,15 @@ export function createAppShell(
     setAppView,
     getAppView: () => activeAppView,
     setSidebarTab: sidebar.setActiveTab,
-    setPendingCount: topbar.setPendingCount,
-    setAdminVisible: topbar.setAdminVisible,
+    setPendingCount: (count: number) => {
+      topbar.setPendingCount(count)
+      mobileInboxBadgeEl.hidden = count <= 0
+      mobileInboxBadgeEl.textContent = count > 99 ? '99+' : String(count)
+    },
+    setAdminVisible: (visible: boolean) => {
+      topbar.setAdminVisible(visible)
+      mobileAdminTileBtn.hidden = !visible
+    },
     setCurrentUser: topbar.setCurrentUser,
     showLoginScreen,
     hideLoginScreen,
