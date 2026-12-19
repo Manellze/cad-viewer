@@ -56,6 +56,17 @@ import {
   type MaterialTakeoffEntry
 } from '../bim/materialCalculator'
 import {
+  NETWORK_EQUIPMENT_CATALOG,
+  buildNetworkMarkupsCsv,
+  buildNextNetworkLabel,
+  createNetworkMarkupId,
+  getNetworkEquipmentMeta,
+  parseNetworkMarkupsJson,
+  serializeNetworkMarkupsJson,
+  type BimNetworkEquipmentType,
+  type BimNetworkMarkupItem
+} from '../bim/networkMarkupTypes'
+import {
   parseIfcFile,
   type IfcQuantityGroup,
   type ParsedIfcModel
@@ -187,6 +198,15 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let matDimsLabel = ''
   let matCart: MaterialTakeoffEntry[] = []
 
+  // Estado das Marcações 3D de Infraestrutura de Rede / TI
+  let netCardOpen = false
+  let netPlacementActive = false
+  let netActiveType: BimNetworkEquipmentType = 'wifi_ap'
+  let netDefaultShowCoverage = true
+  let netDefaultRadiusM = 8
+  let netItems: BimNetworkMarkupItem[] = []
+  let netSelectedId: string | null = null
+
   container.innerHTML = ''
   const root = document.createElement('div')
   root.className = 'bim-view'
@@ -228,6 +248,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
           title="Medição 3D multipontos estilo DWG — Distância e Área (tecla M)"
         >
           📏 Medir
+        </button>
+        <button
+          type="button"
+          class="compare-btn bim-net-toggle-btn"
+          data-action="bim-toggle-net"
+          aria-pressed="false"
+          disabled
+          title="Marcações 3D de Infraestrutura de Rede / TI (Wi-Fi AP, RJ45, Rack, CFTV, Tomada)"
+        >
+          📡 Rede / TI
         </button>
         <button
           type="button"
@@ -335,6 +365,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
 
             <button
               type="button"
+              class="bim-fs-btn"
+              data-action="bim-fs-toggle-net"
+              aria-pressed="false"
+              disabled
+              title="Marcações 3D de Infraestrutura de Rede / TI"
+            >
+              📡 Rede/TI
+            </button>
+
+            <button
+              type="button"
               class="bim-fs-btn bim-fs-btn--info"
               data-action="bim-fs-info-btn"
               hidden
@@ -417,20 +458,35 @@ export function createBimView(options: BimViewOptions): BimViewController {
           <!-- Popover Compacto ao Clicar em um Pino 3D (#1, #2...) -->
           <div class="bim-pin-popover" data-role="bim-pin-popover" role="dialog" aria-label="Detalhes do Apontamento 3D" hidden></div>
 
-          <!-- Card Flutuante Recolhível: Levantamento de Materiais por Clique 3D -->
+          <!-- Cards Flutuantes Recolhíveis no Canto Direito: Materiais & Infraestrutura Rede / TI -->
           <div class="bim-mat-dock" data-role="bim-mat-dock" hidden>
-            <button
-              type="button"
-              class="bim-mat-toggle-pill"
-              data-action="bim-mat-toggle"
-              aria-expanded="false"
-              title="Abrir calculadora rápida de materiais (Pintura, Massa Corrida e Revestimento)"
-            >
-              <span>📐</span>
-              <span data-role="bim-mat-pill-label">Materiais</span>
-              <span class="bim-mat-pill-badge" data-role="bim-mat-pill-badge" hidden>0</span>
-            </button>
+            <div class="bim-floating-pills-row">
+              <button
+                type="button"
+                class="bim-mat-toggle-pill"
+                data-action="bim-net-toggle"
+                aria-expanded="false"
+                title="Abrir Marcações 3D de Infraestrutura de Rede / TI"
+              >
+                <span>📡</span>
+                <span data-role="bim-net-pill-label">Rede / TI</span>
+                <span class="bim-mat-pill-badge" data-role="bim-net-pill-badge" hidden>0</span>
+              </button>
+              <button
+                type="button"
+                class="bim-mat-toggle-pill"
+                data-action="bim-mat-toggle"
+                aria-expanded="false"
+                title="Abrir calculadora rápida de materiais (Pintura, Massa Corrida e Revestimento)"
+              >
+                <span>📐</span>
+                <span data-role="bim-mat-pill-label">Materiais</span>
+                <span class="bim-mat-pill-badge" data-role="bim-mat-pill-badge" hidden>0</span>
+              </button>
+            </div>
             <div class="bim-mat-card" data-role="bim-mat-card" hidden></div>
+            <div class="bim-mat-card bim-net-card" data-role="bim-net-card" hidden></div>
+            <input type="file" accept=".json,application/json" class="sr-only" data-role="bim-net-import-input" />
           </div>
 
           <!-- HUD Compacto Único do Passeio 1ª Pessoa (centralizado no rodapé) -->
@@ -539,6 +595,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
               <span aria-hidden="true">👁</span>
               <span>Raio-X</span>
             </button>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="network" disabled aria-pressed="false" aria-label="Marcações 3D de Rede e TI">
+              <span aria-hidden="true">📡</span>
+              <span>Rede/TI</span>
+            </button>
             <button type="button" class="viewer-touch-dock__btn" data-touch-bim="annotations" aria-label="Apontamentos 3D">
               <span aria-hidden="true">📍</span>
               <span>Apont.</span>
@@ -646,6 +706,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const clipInvertBtn = root.querySelector<HTMLButtonElement>('[data-action="clip-invert"]')!
   const walkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-walk"]')!
   const measureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-measure"]')!
+  const netTopToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-toggle-net"]')!
   const walkHudEl = root.querySelector<HTMLDivElement>('[data-role="bim-walk-hud"]')!
   const walkElevEl = root.querySelector<HTMLSpanElement>('[data-role="bim-walk-elev"]')!
   const walkNoclipEl = root.querySelector<HTMLInputElement>('[data-role="bim-noclip"]')!
@@ -668,6 +729,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const touchDistanceBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="distance"]')!
   const touchAreaBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="area"]')!
   const touchXrayBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="xray"]')!
+  const touchNetworkBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="network"]')!
   const touchAnnBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="annotations"]')!
   const touchLayersBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="layers"]')!
   const touchFsBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="fullscreen"]')!
@@ -714,6 +776,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
   // Controles da Toolbar Flutuante de Tela Cheia
   const fsWalkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-walk"]')!
   const fsMeasureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-measure"]')!
+  const fsNetToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-net"]')!
   const fsViewsTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-views-trigger"]')!
   const fsViewsMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-views-menu"]')!
   const fsClipTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-clip-trigger"]')!
@@ -743,6 +806,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const matPillLabelEl = root.querySelector<HTMLSpanElement>('[data-role="bim-mat-pill-label"]')!
   const matPillBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-mat-pill-badge"]')!
   const matCardEl = root.querySelector<HTMLDivElement>('[data-role="bim-mat-card"]')!
+  const netToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-net-toggle"]')!
+  const netPillBadgeEl = root.querySelector<HTMLSpanElement>('[data-role="bim-net-pill-badge"]')!
+  const netCardEl = root.querySelector<HTMLDivElement>('[data-role="bim-net-card"]')!
+  const netImportInputEl = root.querySelector<HTMLInputElement>('[data-role="bim-net-import-input"]')!
 
   const setError = (msg: string): void => {
     errorEl.hidden = !msg
@@ -793,8 +860,12 @@ export function createBimView(options: BimViewOptions): BimViewController {
   }
 
   const syncSheetBackdrop = (): void => {
-    const hasBottomSheet = bimSheetOpen || activeToolSheet !== 'none'
-    const hasOverlayPanel = hasBottomSheet || matCardOpen || !annModalEl.hidden
+    const isTouchLayout = window.matchMedia('(max-width: 1023px)').matches
+    const hasBottomSheet =
+      bimSheetOpen ||
+      activeToolSheet !== 'none' ||
+      (isTouchLayout && (matCardOpen || netCardOpen))
+    const hasOverlayPanel = hasBottomSheet || matCardOpen || netCardOpen || !annModalEl.hidden
     bimSheetBackdropEl.hidden = !hasBottomSheet
     root.classList.toggle('is-bim-sheet-open', hasOverlayPanel)
     if (hasOverlayPanel) {
@@ -804,8 +875,29 @@ export function createBimView(options: BimViewOptions): BimViewController {
     }
   }
 
+  const closeFloatingRightCards = (): void => {
+    if (matCardOpen) {
+      matCardOpen = false
+      matCardEl.hidden = true
+      matToggleBtn.classList.remove('is-open')
+      matToggleBtn.setAttribute('aria-expanded', 'false')
+    }
+    if (netCardOpen) {
+      netCardOpen = false
+      netCardEl.hidden = true
+      netToggleBtn.classList.toggle('is-open', netPlacementActive)
+      netToggleBtn.setAttribute('aria-expanded', 'false')
+      netTopToggleBtn.classList.toggle('is-active', netPlacementActive)
+      fsNetToggleBtn.classList.toggle('is-active', netPlacementActive)
+      touchNetworkBtn.classList.toggle('is-active', netPlacementActive)
+    }
+  }
+
   const setToolSheet = (mode: 'none' | 'views' | 'clip'): void => {
     activeToolSheet = mode
+    if (mode !== 'none') {
+      closeFloatingRightCards()
+    }
     if (mode !== 'none' && bimSheetOpen) {
       bimSheetOpen = false
       bimSidepanelEl.classList.remove('is-sheet-open')
@@ -827,6 +919,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
   }
 
   const setBimSheetOpen = (open: boolean, targetTab?: SideTab): void => {
+    if (open) {
+      closeFloatingRightCards()
+    }
     if (open && activeToolSheet !== 'none') {
       setToolSheet('none')
     }
@@ -843,6 +938,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
   }
 
   const closeAllBimSheets = (): void => {
+    closeFloatingRightCards()
     setBimSheetOpen(false)
     setToolSheet('none')
   }
@@ -1567,13 +1663,248 @@ export function createBimView(options: BimViewOptions): BimViewController {
     if (matCardOpen) {
       closeFsPopovers()
       closePinPopover()
+      if (netCardOpen) {
+        netCardOpen = false
+        netCardEl.hidden = true
+      }
       if (bimSheetOpen || activeToolSheet !== 'none') {
         closeAllBimSheets()
       }
     }
     renderMaterialCard()
+    syncNetworkUiButtons()
     syncSheetBackdrop()
   })
+
+  // ── Painel Flutuante / Bottom Sheet: Marcações 3D de Infraestrutura de Rede / TI ──
+
+  const syncNetworkUiButtons = (): void => {
+    const hasModel = Boolean(model)
+    netTopToggleBtn.disabled = !hasModel
+    fsNetToggleBtn.disabled = !hasModel
+    touchNetworkBtn.disabled = !hasModel
+
+    const activeVisual = netCardOpen || netPlacementActive
+    netTopToggleBtn.classList.toggle('is-active', activeVisual)
+    netTopToggleBtn.setAttribute('aria-pressed', String(activeVisual))
+    fsNetToggleBtn.classList.toggle('is-active', activeVisual)
+    fsNetToggleBtn.setAttribute('aria-pressed', String(activeVisual))
+    touchNetworkBtn.classList.toggle('is-active', activeVisual)
+    touchNetworkBtn.setAttribute('aria-pressed', String(activeVisual))
+    netToggleBtn.classList.toggle('is-open', activeVisual)
+    netToggleBtn.setAttribute('aria-expanded', String(netCardOpen))
+
+    if (netItems.length > 0) {
+      netPillBadgeEl.hidden = false
+      netPillBadgeEl.textContent = String(netItems.length)
+    } else {
+      netPillBadgeEl.hidden = true
+      netPillBadgeEl.textContent = '0'
+    }
+  }
+
+  const syncNetworkTo3d = (): void => {
+    bimViewer.setNetworkMarkups(netItems, netSelectedId)
+    syncNetworkUiButtons()
+  }
+
+  const setNetworkCardOpen = (open: boolean): void => {
+    netCardOpen = open
+    if (open) {
+      closeFsPopovers()
+      closePinPopover()
+      if (matCardOpen) {
+        matCardOpen = false
+        renderMaterialCard()
+      }
+      if (bimSheetOpen || activeToolSheet !== 'none') {
+        closeAllBimSheets()
+      }
+    }
+    renderNetworkCard()
+    syncNetworkUiButtons()
+    syncSheetBackdrop()
+  }
+
+  const downloadTextFile = (content: string, fileName: string, mimeType: string): void => {
+    const blob = new Blob([content], { type: mimeType })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+  }
+
+  const renderNetworkCard = (): void => {
+    syncNetworkUiButtons()
+    if (!netCardOpen || !model) {
+      netCardEl.hidden = true
+      return
+    }
+    netCardEl.hidden = false
+
+    const activeMeta = getNetworkEquipmentMeta(netActiveType)
+    const nextLabel = buildNextNetworkLabel(netActiveType, netItems)
+    const selectedItem = netSelectedId
+      ? netItems.find((item) => item.id === netSelectedId) ?? null
+      : null
+    const selectedMeta = selectedItem ? getNetworkEquipmentMeta(selectedItem.type) : null
+
+    const chipsHtml = NETWORK_EQUIPMENT_CATALOG.map((eq) => {
+      const active = eq.type === netActiveType
+      return `
+        <button
+          type="button"
+          class="bim-net-type-chip${active ? ' is-active' : ''}"
+          data-net-type="${eq.type}"
+          style="--net-color:${eq.colorHex}"
+          aria-pressed="${active ? 'true' : 'false'}"
+        >
+          <span class="bim-net-type-chip__dot" aria-hidden="true"></span>
+          <span>${escapeHtml(eq.shortName)}</span>
+        </button>
+      `
+    }).join('')
+
+    const wifiDefaultBarHtml = activeMeta.supportsCoverage
+      ? `
+        <div class="bim-net-wifi-defaults">
+          <label class="bim-net-check">
+            <input type="checkbox" data-net-default-cov ${netDefaultShowCoverage ? 'checked' : ''} />
+            <span>Raio Wi-Fi 3D</span>
+          </label>
+          <label class="bim-net-radius-field">
+            <span>Raio (m)</span>
+            <input type="number" min="1" max="50" step="0.5" value="${netDefaultRadiusM}" data-net-default-radius />
+          </label>
+        </div>
+      `
+      : ''
+
+    const selectedEditorHtml =
+      selectedItem && selectedMeta
+        ? `
+          <div class="bim-net-editor" style="--net-color:${selectedMeta.colorHex}">
+            <div class="bim-net-editor__head">
+              <span class="bim-net-editor__badge">
+                <span class="bim-net-type-chip__dot" aria-hidden="true"></span>
+                ${escapeHtml(selectedMeta.name)}
+              </span>
+              <span class="bim-net-editor__coords">
+                X ${formatPtNumber(selectedItem.x, 2)} · Y ${formatPtNumber(selectedItem.y, 2)} · Z ${formatPtNumber(selectedItem.z, 2)} m
+              </span>
+            </div>
+            <div class="bim-net-editor__fields">
+              <label class="bim-net-field">
+                <span>Rótulo</span>
+                <input type="text" data-net-edit="label" value="${escapeHtml(selectedItem.label)}" placeholder="Ex.: AP 1 — Sala Reuniões" />
+              </label>
+              <label class="bim-net-field">
+                <span>Observação</span>
+                <input type="text" data-net-edit="notes" value="${escapeHtml(selectedItem.notes)}" placeholder="Ex.: Forro gesso · cabo Cat6A PoE" />
+              </label>
+              ${
+                selectedMeta.supportsCoverage
+                  ? `
+                    <div class="bim-net-wifi-defaults">
+                      <label class="bim-net-check">
+                        <input type="checkbox" data-net-edit="showCoverage" ${selectedItem.showCoverage ? 'checked' : ''} />
+                        <span>Exibir cobertura 3D</span>
+                      </label>
+                      <label class="bim-net-radius-field">
+                        <span>Raio (m)</span>
+                        <input type="number" min="1" max="50" step="0.5" value="${selectedItem.coverageRadiusM}" data-net-edit="coverageRadiusM" />
+                      </label>
+                    </div>
+                  `
+                  : ''
+              }
+            </div>
+            <div class="bim-net-editor__actions">
+              <button type="button" class="bim-hud-btn" data-action="bim-net-focus" data-id="${escapeHtml(selectedItem.id)}">🎯 Focar</button>
+              <button type="button" class="bim-hud-btn bim-hud-btn--danger" data-action="bim-net-delete" data-id="${escapeHtml(selectedItem.id)}">Excluir</button>
+            </div>
+          </div>
+        `
+        : ''
+
+    const listHtml =
+      netItems.length === 0
+        ? `<div class="bim-net-empty">Ative <strong>Inserir por Clique no 3D</strong> e clique em paredes, forros ou pisos para posicionar equipamentos (${escapeHtml(nextLabel)}).</div>`
+        : `
+          <div class="bim-net-list">
+            ${netItems
+              .map((item) => {
+                const meta = getNetworkEquipmentMeta(item.type)
+                const isSel = item.id === netSelectedId
+                const extra =
+                  meta.supportsCoverage && item.coverageRadiusM > 0
+                    ? ` · ${item.coverageRadiusM.toFixed(0)}m${item.showCoverage ? '' : ' (off)'}`
+                    : ''
+                return `
+                  <div class="bim-net-row${isSel ? ' is-selected' : ''}" data-net-select="${escapeHtml(item.id)}" style="--net-color:${meta.colorHex}">
+                    <span class="bim-net-type-chip__dot" aria-hidden="true"></span>
+                    <div class="bim-net-row__main">
+                      <strong>${escapeHtml(item.label)}${escapeHtml(extra)}</strong>
+                      <span>${escapeHtml(item.notes || `X:${item.x.toFixed(1)} Y:${item.y.toFixed(1)} Z:${item.z.toFixed(1)} m`)}</span>
+                    </div>
+                    <button type="button" class="bim-mat-cart-del" data-action="bim-net-delete" data-id="${escapeHtml(item.id)}" title="Excluir item" aria-label="Excluir ${escapeHtml(item.label)}">×</button>
+                  </div>
+                `
+              })
+              .join('')}
+          </div>
+        `
+
+    netCardEl.innerHTML = `
+      <div class="bim-mat-card__head">
+        <div class="bim-mat-card__title-wrap">
+          <span class="bim-mat-card__title">📡 REDE / TI (3D)</span>
+          <span class="bim-mat-card__sub">${netItems.length} equipamento(s) · Próximo: ${escapeHtml(nextLabel)}</span>
+        </div>
+        <button type="button" class="bim-ann-modal__close" data-action="bim-net-close" aria-label="Fechar painel Rede / TI">×</button>
+      </div>
+
+      <div class="bim-net-card__body">
+        <button
+          type="button"
+          class="bim-net-place-btn${netPlacementActive ? ' is-active' : ''}"
+          data-action="bim-net-toggle-place"
+          aria-pressed="${netPlacementActive ? 'true' : 'false'}"
+        >
+          <span>${netPlacementActive ? '✓ Modo Inserir Ativo — Clique no 3D (Esc sai)' : `+ Inserir ${escapeHtml(nextLabel)} por Clique no 3D`}</span>
+        </button>
+
+        <div class="bim-net-types-grid" role="group" aria-label="Tipo de equipamento Rede / TI">
+          ${chipsHtml}
+        </div>
+
+        ${wifiDefaultBarHtml}
+
+        ${selectedEditorHtml}
+
+        <div class="bim-net-list-head">
+          <span>PONTOS MARCADOS (${netItems.length})</span>
+          ${
+            netItems.length > 0
+              ? '<button type="button" class="bim-net-clear-link" data-action="bim-net-clear-all">Limpar todos</button>'
+              : ''
+          }
+        </div>
+        ${listHtml}
+
+        <div class="bim-net-export-bar">
+          <button type="button" class="bim-hud-btn" data-action="bim-net-export-csv" ${netItems.length === 0 ? 'disabled' : ''} title="Exportar lista de equipamentos em CSV">↓ CSV</button>
+          <button type="button" class="bim-hud-btn" data-action="bim-net-export-json" ${netItems.length === 0 ? 'disabled' : ''} title="Exportar projeto de marcações (.json)">↓ JSON</button>
+          <button type="button" class="bim-hud-btn" data-action="bim-net-import-json" title="Importar marcações salvas (.json)">↑ JSON</button>
+          <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-net-export-png" title="Capturar vista atual do 3D em PNG com os marcadores visíveis">📷 PNG</button>
+        </div>
+      </div>
+    `
+  }
 
   function renderMeasureHud(state: BimMeasureState): void {
     measureState = state
@@ -1684,6 +2015,44 @@ export function createBimView(options: BimViewOptions): BimViewController {
     },
     onMeasureChange: (state) => {
       renderMeasureHud(state)
+    },
+    onNetworkPlacementModeChange: (active) => {
+      netPlacementActive = active
+      renderNetworkCard()
+      syncNetworkUiButtons()
+    },
+    onNetworkMarkupPlaced: (pt) => {
+      if (!model) return
+      const meta = getNetworkEquipmentMeta(netActiveType)
+      const label = buildNextNetworkLabel(netActiveType, netItems)
+      const newItem: BimNetworkMarkupItem = {
+        id: createNetworkMarkupId(),
+        type: netActiveType,
+        label,
+        x: Math.round(pt.x * 1000) / 1000,
+        y: Math.round(pt.y * 1000) / 1000,
+        z: Math.round(pt.z * 1000) / 1000,
+        notes: '',
+        showCoverage: meta.supportsCoverage ? netDefaultShowCoverage : false,
+        coverageRadiusM: meta.supportsCoverage ? netDefaultRadiusM : 0
+      }
+      netItems = [...netItems, newItem]
+      netSelectedId = newItem.id
+      syncNetworkTo3d()
+      renderNetworkCard()
+      setInfo(
+        `${newItem.label} inserido em (X:${newItem.x.toFixed(2)}, Y:${newItem.y.toFixed(2)}, Z:${newItem.z.toFixed(2)} m).`,
+        { durationMs: 2800 }
+      )
+    },
+    onNetworkMarkupSelected: (id) => {
+      netSelectedId = id
+      syncNetworkTo3d()
+      if (id && !netCardOpen) {
+        setNetworkCardOpen(true)
+      } else {
+        renderNetworkCard()
+      }
     },
     onWalkStatusChange: (status) => {
       const isWalk = status.mode === 'walk'
@@ -2668,19 +3037,29 @@ export function createBimView(options: BimViewOptions): BimViewController {
       matDimsLabel = ''
       matCart = []
       matCardOpen = false
+      netItems = []
+      netSelectedId = null
+      netPlacementActive = false
+      netCardOpen = false
       showAllBtn.hidden = true
       walkToggleBtn.disabled = false
       fsWalkToggleBtn.disabled = false
       touchWalkBtn.disabled = false
       measureToggleBtn.disabled = false
       fsMeasureToggleBtn.disabled = false
+      netTopToggleBtn.disabled = false
+      fsNetToggleBtn.disabled = false
+      touchNetworkBtn.disabled = false
       touchDistanceBtn.disabled = false
       touchAreaBtn.disabled = false
       touchXrayBtn.disabled = false
       bimViewer.setNavigationMode('orbit')
       bimViewer.setMeasureMode('off')
+      bimViewer.setNetworkPlacementMode(false)
+      bimViewer.setNetworkMarkups([], null)
       closeAllBimSheets()
       renderMaterialCard()
+      renderNetworkCard()
 
       // Restaura automaticamente posição/ângulo da câmera caso o SO do tablet tenha recarregado a aba
       const savedResume = readViewerResumeSnapshot()
@@ -2909,6 +3288,240 @@ export function createBimView(options: BimViewOptions): BimViewController {
     const next = !currentXrayActive
     bimViewer.setXrayMode(next)
     onStatusMessage?.(next ? 'Modo Raio-X ativado (25% opacidade).' : 'Modo Raio-X desativado.')
+  })
+
+  const toggleNetworkPanel = (): void => {
+    if (!model) return
+    closeFsPopovers()
+    setNetworkCardOpen(!netCardOpen)
+  }
+
+  netTopToggleBtn.addEventListener('click', toggleNetworkPanel)
+  fsNetToggleBtn.addEventListener('click', toggleNetworkPanel)
+  netToggleBtn.addEventListener('click', toggleNetworkPanel)
+  touchNetworkBtn.addEventListener('click', toggleNetworkPanel)
+
+  netCardEl.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement | null
+    if (!target) return
+
+    const closeBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-close"]')
+    if (closeBtn) {
+      setNetworkCardOpen(false)
+      return
+    }
+
+    const placeBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-toggle-place"]')
+    if (placeBtn) {
+      const next = !netPlacementActive
+      bimViewer.setNetworkPlacementMode(next)
+      if (next) {
+        if (window.matchMedia('(max-width: 1023px)').matches) {
+          setNetworkCardOpen(false)
+        }
+        const nextLbl = buildNextNetworkLabel(netActiveType, netItems)
+        setInfo(`Toque em uma parede, forro ou piso para inserir ${nextLbl}.`, { durationMs: 3600 })
+      }
+      return
+    }
+
+    const typeChip = target.closest<HTMLButtonElement>('[data-net-type]')
+    if (typeChip) {
+      const t = typeChip.dataset.netType as BimNetworkEquipmentType | undefined
+      if (t) {
+        netActiveType = t
+        renderNetworkCard()
+      }
+      return
+    }
+
+    const delBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-delete"]')
+    if (delBtn) {
+      e.stopPropagation()
+      const id = delBtn.dataset.id
+      if (id) {
+        netItems = netItems.filter((item) => item.id !== id)
+        if (netSelectedId === id) netSelectedId = null
+        syncNetworkTo3d()
+        renderNetworkCard()
+      }
+      return
+    }
+
+    const focusBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-focus"]')
+    if (focusBtn) {
+      const id = focusBtn.dataset.id
+      const found = netItems.find((item) => item.id === id)
+      if (found) {
+        bimViewer.focusNetworkMarkup(found)
+        if (window.matchMedia('(max-width: 1023px)').matches) {
+          setNetworkCardOpen(false)
+        }
+      }
+      return
+    }
+
+    const clearAllBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-clear-all"]')
+    if (clearAllBtn) {
+      netItems = []
+      netSelectedId = null
+      syncNetworkTo3d()
+      renderNetworkCard()
+      setInfo('Todos os marcadores de Rede / TI foram removidos da cena 3D.', { durationMs: 2600 })
+      return
+    }
+
+    const exportCsvBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-csv"]')
+    if (exportCsvBtn && netItems.length > 0) {
+      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
+      downloadTextFile(
+        buildNetworkMarkupsCsv(netItems),
+        `${base}_infra_rede_ti.csv`,
+        'text/csv;charset=utf-8'
+      )
+      setInfo(`Lista CSV exportada com ${netItems.length} ponto(s) de Rede / TI.`, { durationMs: 3200 })
+      return
+    }
+
+    const exportJsonBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-json"]')
+    if (exportJsonBtn && netItems.length > 0) {
+      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
+      downloadTextFile(
+        serializeNetworkMarkupsJson(netItems, model?.fileName || 'modelo.ifc'),
+        `${base}_infra_rede_ti.json`,
+        'application/json;charset=utf-8'
+      )
+      setInfo(`Projeto JSON exportado com ${netItems.length} equipamento(s).`, { durationMs: 3200 })
+      return
+    }
+
+    const importJsonBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-import-json"]')
+    if (importJsonBtn) {
+      netImportInputEl.value = ''
+      netImportInputEl.click()
+      return
+    }
+
+    const exportPngBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-png"]')
+    if (exportPngBtn) {
+      const dataUrl = bimViewer.capturePngDataUrl()
+      if (!dataUrl) {
+        setError('Não foi possível capturar a vista 3D em PNG.')
+        return
+      }
+      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = `${base}_vista_rede_ti.png`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setInfo('Vista 3D com marcadores Rede / TI exportada em PNG.', { durationMs: 3200 })
+      return
+    }
+
+    const row = target.closest<HTMLElement>('[data-net-select]')
+    if (row) {
+      const id = row.dataset.netSelect ?? null
+      netSelectedId = id
+      syncNetworkTo3d()
+      renderNetworkCard()
+      const found = netItems.find((item) => item.id === id)
+      if (found) {
+        bimViewer.focusNetworkMarkup(found)
+      }
+    }
+  })
+
+  netCardEl.addEventListener('input', (e) => {
+    const target = e.target as HTMLInputElement | null
+    if (!target) return
+
+    if (target.hasAttribute('data-net-default-radius')) {
+      const parsed = Number(target.value)
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
+        netDefaultRadiusM = Math.round(parsed * 10) / 10
+      }
+      return
+    }
+
+    const editField = target.dataset.netEdit
+    if (!editField || !netSelectedId) return
+    const item = netItems.find((m) => m.id === netSelectedId)
+    if (!item) return
+
+    if (editField === 'label') {
+      item.label = target.value
+      syncNetworkTo3d()
+      const listRowTitle = netCardEl.querySelector<HTMLElement>(
+        `[data-net-select="${CSS.escape(item.id)}"] strong`
+      )
+      if (listRowTitle) {
+        const meta = getNetworkEquipmentMeta(item.type)
+        const extra =
+          meta.supportsCoverage && item.coverageRadiusM > 0
+            ? ` · ${item.coverageRadiusM.toFixed(0)}m${item.showCoverage ? '' : ' (off)'}`
+            : ''
+        listRowTitle.textContent = `${item.label || '(Sem rótulo)'}${extra}`
+      }
+    } else if (editField === 'notes') {
+      item.notes = target.value
+      const listRowSub = netCardEl.querySelector<HTMLElement>(
+        `[data-net-select="${CSS.escape(item.id)}"] .bim-net-row__main span`
+      )
+      if (listRowSub) {
+        listRowSub.textContent =
+          item.notes || `X:${item.x.toFixed(1)} Y:${item.y.toFixed(1)} Z:${item.z.toFixed(1)} m`
+      }
+    } else if (editField === 'coverageRadiusM') {
+      const parsed = Number(target.value)
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
+        item.coverageRadiusM = Math.round(parsed * 10) / 10
+        syncNetworkTo3d()
+      }
+    }
+  })
+
+  netCardEl.addEventListener('change', (e) => {
+    const target = e.target as HTMLInputElement | null
+    if (!target) return
+    if (target.hasAttribute('data-net-default-cov')) {
+      netDefaultShowCoverage = target.checked
+      return
+    }
+    if (target.dataset.netEdit === 'showCoverage' && netSelectedId) {
+      const item = netItems.find((m) => m.id === netSelectedId)
+      if (item) {
+        item.showCoverage = target.checked
+        syncNetworkTo3d()
+        renderNetworkCard()
+      }
+    }
+  })
+
+  netImportInputEl.addEventListener('change', () => {
+    const file = netImportInputEl.files?.[0]
+    if (!file) return
+    void (async () => {
+      try {
+        setError('')
+        const text = await file.text()
+        const imported = parseNetworkMarkupsJson(text)
+        if (imported.length === 0) {
+          setError('O arquivo JSON não contém equipamentos válidos de Rede / TI.')
+          return
+        }
+        netItems = imported
+        netSelectedId = imported[0]?.id ?? null
+        syncNetworkTo3d()
+        renderNetworkCard()
+        setInfo(`${imported.length} ponto(s) de Rede / TI restaurados de "${file.name}".`, {
+          durationMs: 3600
+        })
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Falha ao importar arquivo JSON.')
+      }
+    })()
   })
   touchAnnBtn.addEventListener('click', () => {
     closeFsPopovers()

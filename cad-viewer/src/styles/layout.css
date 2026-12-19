@@ -15522,3 +15522,377 @@ body {
     font-size: 10px;
   }
 }
+
+/* ============================================================================
+   MARCAÇÕES 3D DE INFRAESTRUTURA DE REDE / TI (VISUALIZADOR BIM 3D)
+   ============================================================================ */
+
+.bim-viewport-host.is-placing-network-3d,
+.bim-viewport-host.is-placing-network-3d canvas {
+  cursor: crosshair !important;
+}
+
+.bim-floating-pills-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.bim-net-labels-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 16;
+}
+
+.bim-net-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--net-color, #7c3aed);
+  background: rgba(6, 16, 34, 0.9);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(2, 8, 20, 0.65);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.bim-net-tag[hidden] {
+  display: none !important;
+}
+
+.bim-net-tag.is-selected {
+  border-color: #facc15;
+  box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.55), 0 6px 18px rgba(2, 8, 20, 0.8);
+  color: #fef08a;
+}
+
+.bim-net-tag__dot,
+.bim-net-type-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--net-color, #7c3aed);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+  flex-shrink: 0;
+}
+
+.bim-net-card__body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.bim-net-place-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.35);
+  background: rgba(29, 99, 200, 0.28);
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bim-net-place-btn:hover {
+  background: rgba(29, 99, 200, 0.44);
+  border-color: rgba(250, 204, 21, 0.65);
+}
+
+.bim-net-place-btn.is-active {
+  background: rgba(250, 204, 21, 0.2);
+  border-color: #facc15;
+  color: #fef08a;
+}
+
+.bim-net-types-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bim-net-type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(8, 22, 46, 0.72);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.bim-net-type-chip:hover {
+  border-color: var(--net-color, #7c3aed);
+  color: #ffffff;
+}
+
+.bim-net-type-chip.is-active {
+  border-color: var(--net-color, #7c3aed);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px var(--net-color, #7c3aed);
+  color: #ffffff;
+}
+
+.bim-net-wifi-defaults {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(124, 58, 237, 0.38);
+  background: rgba(124, 58, 237, 0.12);
+}
+
+.bim-net-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e9d5ff;
+  cursor: pointer;
+}
+
+.bim-net-check input {
+  accent-color: #a855f7;
+}
+
+.bim-net-radius-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #d8b4fe;
+}
+
+.bim-net-radius-field input {
+  width: 58px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(168, 85, 247, 0.5);
+  background: rgba(6, 16, 32, 0.88);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.bim-net-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(147, 197, 253, 0.24);
+  border-left: 3px solid var(--net-color, #facc15);
+  background: rgba(6, 16, 34, 0.8);
+}
+
+.bim-net-editor__head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bim-net-editor__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.bim-net-editor__coords {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: #93c5fd;
+}
+
+.bim-net-editor__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bim-net-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.bim-net-field input {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(147, 197, 253, 0.26);
+  background: rgba(6, 16, 32, 0.9);
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.bim-net-field input:focus {
+  outline: none;
+  border-color: #facc15;
+}
+
+.bim-net-editor__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.bim-hud-btn--danger {
+  border-color: rgba(248, 113, 113, 0.45) !important;
+  color: #fecaca !important;
+}
+
+.bim-hud-btn--danger:hover {
+  background: rgba(248, 113, 113, 0.18) !important;
+}
+
+.bim-net-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #93c5fd;
+}
+
+.bim-net-clear-link {
+  border: 0;
+  background: transparent;
+  color: #fca5a5;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.bim-net-empty {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed rgba(147, 197, 253, 0.24);
+  background: rgba(6, 16, 32, 0.5);
+  color: #94a3b8;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.bim-net-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.bim-net-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-left: 2.5px solid var(--net-color, #7c3aed);
+  background: rgba(8, 22, 46, 0.65);
+  cursor: pointer;
+}
+
+.bim-net-row.is-selected {
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(29, 99, 200, 0.26);
+}
+
+.bim-net-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.bim-net-row__main strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bim-net-row__main span {
+  font-size: 10.5px;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bim-net-export-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.bim-net-export-bar .bim-hud-btn {
+  justify-content: center;
+  min-height: 32px;
+  font-size: 11px;
+  padding: 0 6px;
+}
+
+@media (max-width: 1023px) {
+  .bim-net-card__body {
+    max-height: none;
+  }
+
+  .bim-net-place-btn,
+  .bim-net-type-chip,
+  .bim-net-export-bar .bim-hud-btn {
+    min-height: 40px;
+  }
+}

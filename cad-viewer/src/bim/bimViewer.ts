@@ -11,6 +11,10 @@
 
 import type * as ThreeTypes from 'three'
 import type { IfcMeshGeometryData } from './ifcParser'
+import {
+  getNetworkEquipmentMeta,
+  type BimNetworkMarkupItem
+} from './networkMarkupTypes'
 
 export type BimViewPreset = 'perspective' | 'top' | 'front' | 'side' | 'fit'
 export type ClipAxis = 'x' | 'y' | 'z'
@@ -177,6 +181,9 @@ export interface BimViewerOptions {
   onPinClicked?: (pinId: string, screenPos: { clientX: number; clientY: number }) => void
   onAnnotateHereShortcut?: () => void
   onSuspendSaveState?: (cameraState: BimCameraPersistState) => void
+  onNetworkMarkupPlaced?: (point: { x: number; y: number; z: number }) => void
+  onNetworkMarkupSelected?: (id: string | null) => void
+  onNetworkPlacementModeChange?: (active: boolean) => void
 }
 
 export interface LoadedGltfSummary {
@@ -203,6 +210,11 @@ export interface BimViewerController {
   undoMeasurePoint: () => void
   closeMeasureArea: () => boolean
   clearMeasurement: () => void
+  setNetworkPlacementMode: (active: boolean) => void
+  getNetworkPlacementMode: () => boolean
+  setNetworkMarkups: (items: readonly BimNetworkMarkupItem[], selectedId: string | null) => void
+  focusNetworkMarkup: (item: BimNetworkMarkupItem) => void
+  capturePngDataUrl: () => string | null
   getWalkCameraSnapshot: () => BimWalkCameraSnapshot
   applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot, animate?: boolean) => void
   getFullCameraState: () => BimCameraPersistState
@@ -399,7 +411,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     onMeasureChange,
     onPinClicked,
     onAnnotateHereShortcut,
-    onSuspendSaveState
+    onSuspendSaveState,
+    onNetworkMarkupPlaced,
+    onNetworkMarkupSelected,
+    onNetworkPlacementModeChange
   } = options
 
   const HUMAN_EYE_HEIGHT_M = 1.7
@@ -423,6 +438,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let modelGroup: ThreeTypes.Group | null = null
   let batchedGroup: ThreeTypes.Group | null = null
   let pinsGroup: ThreeTypes.Group | null = null
+  let networkMarkupsGroup: ThreeTypes.Group | null = null
   let measureGroup: ThreeTypes.Group | null = null
   let measureStaticGroup: ThreeTypes.Group | null = null
   let measurePreviewGroup: ThreeTypes.Group | null = null
@@ -441,6 +457,28 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     dotMat: ThreeTypes.MeshBasicMaterial
   }> = []
   let pendingPins: BimAnnotationPin[] = []
+  let networkMarkups: BimNetworkMarkupItem[] = []
+  let selectedNetworkMarkupId: string | null = null
+  let networkPlacementActive = false
+  let networkMarkupDisposables: Array<() => void> = []
+  let networkMarkerVisuals: Array<{
+    id: string
+    coreMesh: ThreeTypes.Mesh
+    ringMesh: ThreeTypes.Mesh
+    isSelected: boolean
+  }> = []
+  let networkHitMeshes: ThreeTypes.Mesh[] = []
+  let networkLabelsOverlayEl: HTMLDivElement | null = null
+  let networkLabels: Array<{
+    id: string
+    label: string
+    colorHex: string
+    isSelected: boolean
+    x: number
+    y: number
+    z: number
+    el: HTMLButtonElement
+  }> = []
   let isHighlightActive = false
   let bboxMin = { x: -5, y: 0, z: -5 }
   let bboxMax = { x: 5, y: 5, z: 5 }
@@ -1209,6 +1247,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   function setMeasureMode(nextMode: BimMeasureMode): void {
     if (measureMode === nextMode) return
+    if (nextMode !== 'off' && networkPlacementActive) {
+      networkPlacementActive = false
+      container.classList.remove('is-placing-network-3d')
+      onNetworkPlacementModeChange?.(false)
+    }
     measureMode = nextMode
     measurePoints = []
     measureAreaClosed = false
@@ -1219,6 +1262,331 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     clearMeasurePreviewVisuals()
     emitMeasureState()
     renderOnce()
+  }
+
+  // ── Marcações 3D de Infraestrutura de Rede / TI (THREE.Group dedicado + dispose real) ──
+
+  function ensureNetworkLabelsOverlay(): HTMLDivElement {
+    if (!networkLabelsOverlayEl) {
+      networkLabelsOverlayEl = document.createElement('div')
+      networkLabelsOverlayEl.className = 'bim-net-labels-overlay'
+      container.appendChild(networkLabelsOverlayEl)
+    }
+    return networkLabelsOverlayEl
+  }
+
+  function clearNetworkLabels(): void {
+    for (const item of networkLabels) {
+      item.el.remove()
+    }
+    networkLabels = []
+  }
+
+  function clearNetworkMarkupVisuals(): void {
+    if (networkMarkupsGroup) {
+      disposeObject3DTree(networkMarkupsGroup)
+      while (networkMarkupsGroup.children.length > 0) {
+        networkMarkupsGroup.remove(networkMarkupsGroup.children[0])
+      }
+    }
+    for (const fn of networkMarkupDisposables) {
+      fn()
+    }
+    networkMarkupDisposables = []
+    networkMarkerVisuals = []
+    networkHitMeshes = []
+    clearNetworkLabels()
+  }
+
+  function updateNetworkMarkupScreenOverlays(): void {
+    if (!camera || !THREE) return
+    if (networkMarkerVisuals.length === 0 && networkLabels.length === 0) return
+
+    const viewportW = Math.max(1, container.clientWidth)
+    const viewportH = Math.max(1, container.clientHeight)
+    const tanHalfFov = Math.tan(((camera.fov * Math.PI) / 180) * 0.5)
+
+    for (const entry of networkMarkerVisuals) {
+      const dist = camera.position.distanceTo(entry.coreMesh.position)
+      const worldPerPx = (2 * dist * tanHalfFov) / viewportH
+      const corePx = entry.isSelected ? 7.2 : 5.6
+      const ringPx = entry.isSelected ? 10.0 : 7.6
+      entry.coreMesh.scale.setScalar(Math.max(0.002, worldPerPx * corePx))
+      entry.ringMesh.scale.setScalar(Math.max(0.0028, worldPerPx * ringPx))
+    }
+
+    if (networkLabels.length === 0) return
+    const proj = new THREE.Vector3()
+    for (const lbl of networkLabels) {
+      proj.set(lbl.x, lbl.y, lbl.z).project(camera)
+      if (proj.z < -1 || proj.z > 1) {
+        lbl.el.hidden = true
+        continue
+      }
+      const sx = (proj.x * 0.5 + 0.5) * viewportW
+      const sy = (-proj.y * 0.5 + 0.5) * viewportH
+      if (sx < -120 || sx > viewportW + 120 || sy < -60 || sy > viewportH + 60) {
+        lbl.el.hidden = true
+        continue
+      }
+      lbl.el.hidden = false
+      lbl.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -142%)`
+    }
+  }
+
+  function rebuildNetworkMarkups(): void {
+    clearNetworkMarkupVisuals()
+    const threeMod = THREE
+    if (!threeMod || !networkMarkupsGroup || networkMarkups.length === 0) {
+      requestRender()
+      return
+    }
+
+    const overlay = ensureNetworkLabelsOverlay()
+    const unitSphereGeo = new threeMod.SphereGeometry(1, 16, 14)
+    const whiteRingMat = new threeMod.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthTest: false
+    })
+    const selectedRingMat = new threeMod.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.98,
+      depthTest: false
+    })
+    networkMarkupDisposables.push(() => {
+      unitSphereGeo.dispose()
+      whiteRingMat.dispose()
+      selectedRingMat.dispose()
+    })
+
+    for (const item of networkMarkups) {
+      const meta = getNetworkEquipmentMeta(item.type)
+      const isSelected = item.id === selectedNetworkMarkupId
+      const colorVal = new threeMod.Color(meta.colorHex)
+
+      const ringMesh = new threeMod.Mesh(unitSphereGeo, isSelected ? selectedRingMat : whiteRingMat)
+      ringMesh.position.set(item.x, item.y, item.z)
+      ringMesh.renderOrder = 34
+      ringMesh.userData.networkMarkupId = item.id
+      networkMarkupsGroup.add(ringMesh)
+
+      const coreMat = new threeMod.MeshBasicMaterial({
+        color: colorVal,
+        depthTest: false
+      })
+      const coreMesh = new threeMod.Mesh(unitSphereGeo, coreMat)
+      coreMesh.position.set(item.x, item.y, item.z)
+      coreMesh.renderOrder = 35
+      coreMesh.userData.networkMarkupId = item.id
+      networkMarkupsGroup.add(coreMesh)
+      networkMarkupDisposables.push(() => coreMat.dispose())
+
+      networkMarkerVisuals.push({ id: item.id, coreMesh, ringMesh, isSelected })
+      networkHitMeshes.push(coreMesh, ringMesh)
+
+      // Esfera translúcida + anel de cobertura Wi-Fi / AP (ex.: 8 m)
+      if (meta.supportsCoverage && item.showCoverage && item.coverageRadiusM > 0) {
+        const covGeo = new threeMod.SphereGeometry(item.coverageRadiusM, 28, 18)
+        const covMat = new threeMod.MeshBasicMaterial({
+          color: colorVal,
+          transparent: true,
+          opacity: isSelected ? 0.16 : 0.085,
+          depthWrite: false,
+          side: threeMod.DoubleSide
+        })
+        const covMesh = new threeMod.Mesh(covGeo, covMat)
+        covMesh.position.set(item.x, item.y, item.z)
+        covMesh.renderOrder = 22
+        networkMarkupsGroup.add(covMesh)
+
+        const ringSegs = 48
+        const ringPts: ThreeTypes.Vector3[] = []
+        for (let s = 0; s < ringSegs; s += 1) {
+          const ang = (s / ringSegs) * Math.PI * 2
+          ringPts.push(
+            new threeMod.Vector3(
+              item.x + Math.cos(ang) * item.coverageRadiusM,
+              item.y,
+              item.z + Math.sin(ang) * item.coverageRadiusM
+            )
+          )
+        }
+        const rangeGeo = new threeMod.BufferGeometry().setFromPoints(ringPts)
+        const rangeMat = new threeMod.LineBasicMaterial({
+          color: colorVal,
+          transparent: true,
+          opacity: isSelected ? 0.72 : 0.38,
+          depthWrite: false
+        })
+        const rangeLoop = new threeMod.LineLoop(rangeGeo, rangeMat)
+        rangeLoop.renderOrder = 23
+        networkMarkupsGroup.add(rangeLoop)
+
+        networkMarkupDisposables.push(() => {
+          covGeo.dispose()
+          covMat.dispose()
+          rangeGeo.dispose()
+          rangeMat.dispose()
+        })
+      }
+
+      // Etiqueta HTML compacta projetada em tela (clicável para selecionar/editar)
+      const tagBtn = document.createElement('button')
+      tagBtn.type = 'button'
+      tagBtn.className = `bim-net-tag${isSelected ? ' is-selected' : ''}`
+      tagBtn.style.setProperty('--net-color', meta.colorHex)
+      tagBtn.dataset.netMarkupId = item.id
+      const dotSpan = document.createElement('span')
+      dotSpan.className = 'bim-net-tag__dot'
+      const textSpan = document.createElement('span')
+      textSpan.className = 'bim-net-tag__text'
+      textSpan.textContent =
+        meta.supportsCoverage && item.showCoverage && item.coverageRadiusM > 0
+          ? `${item.label} · ${item.coverageRadiusM.toFixed(0)}m`
+          : item.label
+      tagBtn.append(dotSpan, textSpan)
+      tagBtn.addEventListener('pointerdown', (ev) => {
+        ev.stopPropagation()
+      })
+      tagBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation()
+        onNetworkMarkupSelected?.(item.id)
+      })
+      overlay.appendChild(tagBtn)
+      networkLabels.push({
+        id: item.id,
+        label: textSpan.textContent,
+        colorHex: meta.colorHex,
+        isSelected,
+        x: item.x,
+        y: item.y,
+        z: item.z,
+        el: tagBtn
+      })
+    }
+
+    networkMarkupsGroup.updateMatrixWorld(true)
+    updateNetworkMarkupScreenOverlays()
+    requestRender()
+  }
+
+  function setNetworkPlacementMode(active: boolean): void {
+    if (networkPlacementActive === active) return
+    if (active && measureMode !== 'off') {
+      setMeasureMode('off')
+    }
+    networkPlacementActive = active
+    container.classList.toggle('is-placing-network-3d', active)
+    onNetworkPlacementModeChange?.(active)
+  }
+
+  function setNetworkMarkups(
+    items: readonly BimNetworkMarkupItem[],
+    selectedId: string | null
+  ): void {
+    networkMarkups = items.map((item) => ({ ...item }))
+    selectedNetworkMarkupId = selectedId
+    rebuildNetworkMarkups()
+  }
+
+  function focusNetworkMarkup(item: BimNetworkMarkupItem): void {
+    if (!camera) return
+    if (navMode === 'walk') {
+      const dx = item.x - walkPos.x
+      const dz = item.z - walkPos.z
+      const horiz = Math.hypot(dx, dz)
+      const desiredYaw = Math.atan2(-dx, -dz)
+      const desiredPitch = Math.max(-1.2, Math.min(1.2, Math.atan2(item.y - walkPos.y, Math.max(0.5, horiz))))
+      const targetDist = Math.min(horiz, 3.2)
+      const destX = horiz > 3.5 ? item.x - (dx / horiz) * targetDist : walkPos.x
+      const destZ = horiz > 3.5 ? item.z - (dz / horiz) * targetDist : walkPos.z
+      applyWalkCameraSnapshot(
+        {
+          x: destX,
+          y: walkPos.y,
+          z: destZ,
+          yaw: desiredYaw,
+          pitch: desiredPitch,
+          eyeHeightM: targetEyeHeightM
+        },
+        true
+      )
+      return
+    }
+    target = { x: item.x, y: item.y, z: item.z }
+    radius = Math.max(3.5, Math.min(radius, 9))
+    updateCameraPosition()
+  }
+
+  function capturePngDataUrl(): string | null {
+    if (!renderer || !scene || !camera || !THREE || isWebglContextLost) return null
+    // Render síncrono imediato para garantir o frame mais recente no canvas WebGL
+    applyMicroscopicDetailCulling()
+    updateMeasureScreenOverlays()
+    updateNetworkMarkupScreenOverlays()
+    renderer.render(scene, camera)
+
+    const srcCanvas = renderer.domElement
+    const outW = Math.max(1, srcCanvas.width)
+    const outH = Math.max(1, srcCanvas.height)
+    const outCanvas = document.createElement('canvas')
+    outCanvas.width = outW
+    outCanvas.height = outH
+    const ctx = outCanvas.getContext('2d')
+    if (!ctx) return null
+
+    ctx.drawImage(srcCanvas, 0, 0, outW, outH)
+
+    // Sobrepõe as etiquetas dos equipamentos Rede / TI na captura PNG
+    if (networkLabels.length > 0) {
+      const scaleX = outW / Math.max(1, container.clientWidth)
+      const scaleY = outH / Math.max(1, container.clientHeight)
+      const dprScale = Math.max(1, (scaleX + scaleY) * 0.5)
+      const proj = new THREE.Vector3()
+      const fontSize = Math.round(11.5 * dprScale)
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`
+      ctx.textBaseline = 'middle'
+
+      for (const lbl of networkLabels) {
+        proj.set(lbl.x, lbl.y, lbl.z).project(camera)
+        if (proj.z < -1 || proj.z > 1) continue
+        const sx = (proj.x * 0.5 + 0.5) * outW
+        const sy = (-proj.y * 0.5 + 0.5) * outH
+        if (sx < 0 || sx > outW || sy < 0 || sy > outH) continue
+
+        const padX = 8 * dprScale
+        const dotR = 3.6 * dprScale
+        const gap = 5 * dprScale
+        const textW = ctx.measureText(lbl.label).width
+        const pillW = padX * 2 + dotR * 2 + gap + textW
+        const pillH = Math.round(22 * dprScale)
+        const px = sx - pillW / 2
+        const py = sy - pillH - 12 * dprScale
+
+        ctx.save()
+        ctx.fillStyle = 'rgba(6, 16, 34, 0.92)'
+        ctx.strokeStyle = lbl.isSelected ? '#facc15' : lbl.colorHex
+        ctx.lineWidth = Math.max(1.2, (lbl.isSelected ? 2 : 1.4) * dprScale)
+        ctx.beginPath()
+        ctx.roundRect(px, py, pillW, pillH, 5 * dprScale)
+        ctx.fill()
+        ctx.stroke()
+
+        ctx.fillStyle = lbl.colorHex
+        ctx.beginPath()
+        ctx.arc(px + padX + dotR, py + pillH / 2, dotR, 0, Math.PI * 2)
+        ctx.fill()
+
+        ctx.fillStyle = '#f8fafc'
+        ctx.fillText(lbl.label, px + padX + dotR * 2 + gap, py + pillH / 2 + 0.5 * dprScale)
+        ctx.restore()
+      }
+    }
+
+    return outCanvas.toDataURL('image/png')
   }
 
   function undoMeasurePoint(): void {
@@ -1924,6 +2292,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       if (!disposed && !isPageHidden && !isWebglContextLost && renderer && scene && camera) {
         applyMicroscopicDetailCulling()
         updateMeasureScreenOverlays()
+        updateNetworkMarkupScreenOverlays()
         renderer.render(scene, camera)
       }
     })
@@ -2075,6 +2444,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     pinsGroup = new THREE.Group()
     scene.add(pinsGroup)
     rebuildPins()
+
+    networkMarkupsGroup = new THREE.Group()
+    scene.add(networkMarkupsGroup)
+    rebuildNetworkMarkups()
 
     measureGroup = new THREE.Group()
     measureStaticGroup = new THREE.Group()
@@ -2259,6 +2632,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           return
         }
       }
+    }
+
+    if (networkPlacementActive && e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault()
+      setNetworkPlacementMode(false)
+      return
     }
 
     if (e.ctrlKey || e.altKey || e.metaKey) return
@@ -2670,6 +3049,36 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         return
       }
 
+      // 0.25) Clique em marcador 3D de Rede / TI existente (seleciona para editar/cobertura/excluir)
+      if (e.button === 0 && networkHitMeshes.length > 0) {
+        const rectNet = renderer.domElement.getBoundingClientRect()
+        const ndcNet = new THREE.Vector2(
+          ((e.clientX - rectNet.left) / rectNet.width) * 2 - 1,
+          -((e.clientY - rectNet.top) / rectNet.height) * 2 + 1
+        )
+        raycaster.setFromCamera(ndcNet, camera)
+        const netHits = raycaster.intersectObjects(networkHitMeshes, false)
+        if (netHits.length > 0) {
+          const hitId = netHits[0].object.userData?.networkMarkupId
+          if (typeof hitId === 'string' && hitId) {
+            onNetworkMarkupSelected?.(hitId)
+            return
+          }
+        }
+      }
+
+      // 0.35) Modo de posicionamento de equipamentos Rede / TI por clique na superfície (Órbita ou 1ª Pessoa)
+      if (networkPlacementActive && e.button === 0) {
+        if (e.pointerType === 'touch') {
+          showTouchMeasureTapPulse(e.clientX, e.clientY)
+        }
+        const hitPt = raycastModelSurface(e.clientX, e.clientY)
+        if (hitPt) {
+          onNetworkMarkupPlaced?.(hitPt)
+        }
+        return
+      }
+
       // 0.5) Modo Passeio 1ª Pessoa em toque: teleporte armado (1 toque) ou duplo toque no piso
       if (navMode === 'walk' && e.button === 0) {
         if (touchTeleportArmed) {
@@ -2797,6 +3206,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
     clearPins()
     pendingPins = []
+    networkPlacementActive = false
+    container.classList.remove('is-placing-network-3d')
+    networkMarkups = []
+    selectedNetworkMarkupId = null
+    clearNetworkMarkupVisuals()
+    onNetworkPlacementModeChange?.(false)
     measureMode = 'off'
     measurePoints = []
     measureAreaClosed = false
@@ -3220,6 +3635,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     undoMeasurePoint,
     closeMeasureArea,
     clearMeasurement,
+    setNetworkPlacementMode,
+    getNetworkPlacementMode: () => networkPlacementActive,
+    setNetworkMarkups,
+    focusNetworkMarkup,
+    capturePngDataUrl,
     getWalkCameraSnapshot,
     applyWalkCameraSnapshot,
     getFullCameraState,
@@ -3287,6 +3707,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       measureLiveLabelEl = null
       measureLabelsOverlayEl?.remove()
       measureLabelsOverlayEl = null
+      clearNetworkLabels()
+      networkLabelsOverlayEl?.remove()
+      networkLabelsOverlayEl = null
       if (renderer) {
         try {
           renderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext()
