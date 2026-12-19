@@ -28,7 +28,7 @@ import {
 } from '../api/markupsApi'
 import { getEffectiveRole } from '../auth/permissions'
 import type { ObraItem } from '../api/revisionsApi'
-import { loadPdfJsLazy } from '../pdf/pdfViewer'
+import { classifyPdfError, loadPdfJsLazy } from '../pdf/pdfViewer'
 
 export interface MarkupEditorViewOptions {
   onSelectObra?: (obraId: string) => void
@@ -50,6 +50,7 @@ interface PdfDocLike {
     getViewport(opts: { scale: number }): { width: number; height: number }
     render(opts: {
       canvasContext: CanvasRenderingContext2D
+      canvas: HTMLCanvasElement
       viewport: { width: number; height: number }
     }): { promise: Promise<void> }
   }>
@@ -1183,29 +1184,79 @@ export function createMarkupEditorView(
     renderCanvas()
   }
 
+  const computeSafePdfScale = (baseW: number, baseH: number): number => {
+    const isCompactDevice =
+      window.matchMedia('(max-width: 1023px)').matches || (navigator.maxTouchPoints ?? 0) > 0
+    const targetScale = isCompactDevice ? 1.75 : 2.0
+    const maxDim = isCompactDevice ? 2400 : 4096
+    const maxPixels = isCompactDevice ? 5_000_000 : 16_000_000
+
+    const safeW = Math.max(1, baseW)
+    const safeH = Math.max(1, baseH)
+    const dimCapScale = Math.min(maxDim / safeW, maxDim / safeH)
+    const areaCapScale = Math.sqrt(maxPixels / (safeW * safeH))
+    return Math.max(0.25, Math.min(targetScale, dimCapScale, areaCapScale))
+  }
+
   const renderPdfPage = async (pageNum: number): Promise<void> => {
     if (!pdfDoc) return
-    currentPage = Math.max(1, Math.min(totalPages, pageNum))
-    const page = await pdfDoc.getPage(currentPage)
-    const viewport = page.getViewport({ scale: 2.0 })
-    const offscreen = document.createElement('canvas')
-    offscreen.width = Math.round(viewport.width)
-    offscreen.height = Math.round(viewport.height)
-    const ctx = offscreen.getContext('2d')!
-    await page.render({ canvasContext: ctx, viewport }).promise
-    baseSource = offscreen
-    baseWidth = offscreen.width
-    baseHeight = offscreen.height
-    pdfPagerEl.hidden = totalPages <= 1
-    pageLabelEl.textContent = `Pág. ${currentPage} / ${totalPages}`
-    pagePrevBtn.disabled = currentPage <= 1
-    pageNextBtn.disabled = currentPage >= totalPages
-    selectedId = null
-    emptyEl.hidden = true
-    exportPngBtn.disabled = false
-    exportPdfBtn.disabled = false
-    fitToScreen()
-    renderSidebarSelectionAndList()
+    const fileLabel = localFileName || activeDoc?.fileName || 'documento.pdf'
+    try {
+      currentPage = Math.max(1, Math.min(totalPages, pageNum))
+      const page = await pdfDoc.getPage(currentPage)
+      const baseViewport = page.getViewport({ scale: 1.0 })
+      if (
+        !Number.isFinite(baseViewport.width) ||
+        !Number.isFinite(baseViewport.height) ||
+        baseViewport.width <= 0 ||
+        baseViewport.height <= 0
+      ) {
+        throw new Error(`Dimensões inválidas na página ${currentPage} do PDF.`)
+      }
+
+      const safeScale = computeSafePdfScale(baseViewport.width, baseViewport.height)
+      const viewport = page.getViewport({ scale: safeScale })
+      const targetW = Math.max(1, Math.round(viewport.width))
+      const targetH = Math.max(1, Math.round(viewport.height))
+
+      const offscreen = document.createElement('canvas')
+      offscreen.width = targetW
+      offscreen.height = targetH
+      const ctx = offscreen.getContext('2d')
+      if (!ctx) {
+        throw new Error('Não foi possível inicializar o contexto 2D do canvas para renderizar o PDF.')
+      }
+
+      // Fundo branco explícito para PDFs técnicos com fundo transparente
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, targetW, targetH)
+
+      await page.render({ canvasContext: ctx, canvas: offscreen, viewport }).promise
+
+      baseSource = offscreen
+      baseWidth = targetW
+      baseHeight = targetH
+      pdfPagerEl.hidden = totalPages <= 1
+      pageLabelEl.textContent = `Pág. ${currentPage} / ${totalPages}`
+      pagePrevBtn.disabled = currentPage <= 1
+      pageNextBtn.disabled = currentPage >= totalPages
+      selectedId = null
+      emptyEl.hidden = true
+      exportPngBtn.disabled = false
+      exportPdfBtn.disabled = false
+      fitToScreen()
+      window.requestAnimationFrame(() => {
+        if (baseSource === offscreen) {
+          fitToScreen()
+        }
+      })
+      renderSidebarSelectionAndList()
+    } catch (err) {
+      const info = classifyPdfError(err, fileLabel)
+      const msg = `${info.title}: ${info.message}`
+      setError(msg)
+      throw new Error(msg)
+    }
   }
 
   const loadFileIntoCanvas = async (file: File): Promise<number> => {
@@ -1219,14 +1270,30 @@ export function createMarkupEditorView(
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 
     if (isPdf) {
-      const pdfjs = await loadPdfJsLazy()
-      const ab = await file.arrayBuffer()
-      const task = pdfjs.getDocument({ data: new Uint8Array(ab) })
-      pdfDoc = (await task.promise) as unknown as PdfDocLike
-      totalPages = Math.max(1, pdfDoc.numPages)
-      currentPage = 1
-      await renderPdfPage(1)
-      return totalPages
+      try {
+        const ab = await file.arrayBuffer()
+        if (ab.byteLength === 0) {
+          throw new Error(`O arquivo PDF "${file.name}" está vazio (0 bytes).`)
+        }
+        const pdfjs = await loadPdfJsLazy()
+        const task = pdfjs.getDocument({ data: new Uint8Array(ab) })
+        pdfDoc = (await task.promise) as unknown as PdfDocLike
+        totalPages = Math.max(1, pdfDoc.numPages)
+        currentPage = 1
+        await renderPdfPage(1)
+        return totalPages
+      } catch (err) {
+        if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+          await pdfDoc.destroy().catch(() => {})
+          pdfDoc = null
+        }
+        const info = classifyPdfError(err, file.name)
+        const msg = err instanceof Error && err.message.startsWith(info.title)
+          ? err.message
+          : `${info.title}: ${info.message}`
+        setError(msg)
+        throw new Error(msg)
+      }
     }
 
     const url = URL.createObjectURL(file)
@@ -1711,11 +1778,16 @@ export function createMarkupEditorView(
   pagePrevBtn.addEventListener('click', () => {
     if (currentPage > 1) {
       void (async () => {
-        if (isDirty) await syncDraftNow()
-        await renderPdfPage(currentPage - 1)
-        if (activeDoc) {
-          saveOpenContext(activeObraId, activeDoc.id, currentPage)
-          await recoverDraftForCurrentPage(activeDoc)
+        try {
+          setError(null)
+          if (isDirty) await syncDraftNow()
+          await renderPdfPage(currentPage - 1)
+          if (activeDoc) {
+            saveOpenContext(activeObraId, activeDoc.id, currentPage)
+            await recoverDraftForCurrentPage(activeDoc)
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Falha ao renderizar página anterior do PDF.')
         }
       })()
     }
@@ -1723,11 +1795,16 @@ export function createMarkupEditorView(
   pageNextBtn.addEventListener('click', () => {
     if (currentPage < totalPages) {
       void (async () => {
-        if (isDirty) await syncDraftNow()
-        await renderPdfPage(currentPage + 1)
-        if (activeDoc) {
-          saveOpenContext(activeObraId, activeDoc.id, currentPage)
-          await recoverDraftForCurrentPage(activeDoc)
+        try {
+          setError(null)
+          if (isDirty) await syncDraftNow()
+          await renderPdfPage(currentPage + 1)
+          if (activeDoc) {
+            saveOpenContext(activeObraId, activeDoc.id, currentPage)
+            await recoverDraftForCurrentPage(activeDoc)
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Falha ao renderizar próxima página do PDF.')
         }
       })()
     }

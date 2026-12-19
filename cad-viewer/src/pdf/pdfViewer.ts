@@ -1,3 +1,4 @@
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
   createMeasurementScale,
   type MeasurementScaleStore,
@@ -47,16 +48,20 @@ let pdfJsPromise: Promise<PdfJsModule> | null = null
 
 /**
  * Loads `pdfjs-dist` strictly on demand so the initial CAD bundle stays lean.
+ * Configures `GlobalWorkerOptions.workerSrc` from Vite's local static `?url` import
+ * so production deploys never depend on external CDNs or broken relative paths.
  */
 export async function loadPdfJsLazy(): Promise<PdfJsModule> {
   if (!pdfJsPromise) {
-    pdfJsPromise = import('pdfjs-dist').then((mod) => {
-      mod.GlobalWorkerOptions.workerSrc = new URL(
-        'pdfjs-dist/build/pdf.worker.min.mjs',
-        import.meta.url
-      ).href
-      return mod
-    })
+    pdfJsPromise = import('pdfjs-dist')
+      .then((mod) => {
+        mod.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+        return mod
+      })
+      .catch((err) => {
+        pdfJsPromise = null
+        throw err
+      })
   }
   return pdfJsPromise
 }
@@ -74,6 +79,13 @@ export function classifyPdfError(error: unknown, fileName: string): {
       title: 'PDF protegido por senha',
       message: `O arquivo "${fileName}" exige senha e não pode ser aberto diretamente.`,
       guidance: 'Remova a proteção de senha do PDF ou selecione outro arquivo.'
+    }
+  }
+  if (/worker|mime|dynamically imported module/i.test(raw)) {
+    return {
+      title: 'Falha ao inicializar motor PDF (Worker)',
+      message: `Não foi possível carregar o worker do PDF.js para abrir "${fileName}" (${raw}).`,
+      guidance: 'Recarregue a página limpando o cache ou verifique o MIME application/javascript para arquivos .mjs no servidor.'
     }
   }
   if (name === 'InvalidPDFException' || /invalid pdf|corrupt|missing/i.test(raw)) {
