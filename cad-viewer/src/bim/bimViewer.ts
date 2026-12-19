@@ -491,6 +491,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   // Estado de interação do mouse (orbit / pan / walk-look / click)
   let dragMode: 'none' | 'orbit' | 'pan' | 'walk-look' = 'none'
+  let activeDragPointerId: number | null = null
   let downX = 0
   let downY = 0
   let lastX = 0
@@ -1657,9 +1658,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           const fwdZ = -Math.cos(walkYaw)
           const rgtX = Math.cos(walkYaw)
           const rgtZ = -Math.sin(walkYaw)
-          const len = Math.hypot(forwardInput, rightInput) || 1
-          const stepX = ((fwdX * forwardInput + rgtX * rightInput) / len) * moveSpeed * dt
-          const stepZ = ((fwdZ * forwardInput + rgtZ * rightInput) / len) * moveSpeed * dt
+          // Preserva magnitude analógica do joystick (0..1) e normaliza apenas diagonais > 1
+          const len = Math.hypot(forwardInput, rightInput)
+          const normScale = len > 1 ? 1 / len : 1
+          const stepX = (fwdX * forwardInput + rgtX * rightInput) * normScale * moveSpeed * dt
+          const stepZ = (fwdZ * forwardInput + rgtZ * rightInput) * normScale * moveSpeed * dt
 
           if (!isBlockedByWall(stepX, stepZ)) {
             walkPos.x += stepX
@@ -2141,7 +2144,20 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     touchWalkInput.right = 0
     touchWalkInput.vertical = 0
     activeTouchPointers.clear()
+    activeDragPointerId = null
+    dragMode = 'none'
     wasPinching = false
+  }
+
+  function showTouchMeasureTapPulse(clientX: number, clientY: number): void {
+    if (!measureLabelsOverlayEl || !renderer) return
+    const rect = renderer.domElement.getBoundingClientRect()
+    const pulse = document.createElement('div')
+    pulse.className = 'bim-measure-tap-pulse'
+    pulse.style.left = `${(clientX - rect.left).toFixed(1)}px`
+    pulse.style.top = `${(clientY - rect.top).toFixed(1)}px`
+    measureLabelsOverlayEl.appendChild(pulse)
+    window.setTimeout(() => pulse.remove(), 340)
   }
 
   function teleportToFloorAtClientPos(clientX: number, clientY: number): boolean {
@@ -2220,6 +2236,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         lastPinchMidY = (pts[0].y + pts[1].y) * 0.5
         wasPinching = true
         dragMode = 'none'
+        activeDragPointerId = null
         applyRendererPixelRatio(true)
         return
       }
@@ -2239,6 +2256,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       dragMode = 'orbit'
     }
     if (dragMode !== 'none') {
+      activeDragPointerId = e.pointerId
       if (wheelIdleTimer !== null) {
         window.clearTimeout(wheelIdleTimer)
         wheelIdleTimer = null
@@ -2316,6 +2334,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           emitMeasureState()
         }
       }
+      return
+    }
+    // Isola o ponteiro ativo do canvas (permite usar joystick esquerdo + olhar direito ao mesmo tempo)
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) {
       return
     }
     const dx = e.clientX - lastX
@@ -2416,18 +2438,24 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           schedulePixelRatioRestore()
         }
         dragMode = 'none'
+        activeDragPointerId = null
         return
       }
     }
     if (dragMode === 'none') return
-    const clickTol = e.pointerType === 'touch' ? 10 : 5
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) return
+    const clickTol = e.pointerType === 'touch' ? 12 : 5
     const wasOrbitClick = (dragMode === 'orbit' || dragMode === 'walk-look') && movedDistance < clickTol
     dragMode = 'none'
+    activeDragPointerId = null
     schedulePixelRatioRestore()
 
     if (wasOrbitClick && renderer && camera && raycaster && THREE) {
-      // 0) Modo de Medição 3D (DWG: Distância 2 pts / Área multipontos): intercepta clique sobre superfícies
+      // 0) Modo de Medição 3D (DWG: Distância 2 pts / Área multipontos): intercepta clique/toque sobre superfícies
       if (measureMode !== 'off' && e.button === 0) {
+        if (e.pointerType === 'touch') {
+          showTouchMeasureTapPulse(e.clientX, e.clientY)
+        }
         if (measureMode === 'area' && !measureAreaClosed && measurePoints.length >= 3 && isPointerNearFirstMeasurePoint(e.clientX, e.clientY)) {
           closeMeasureArea()
           return
@@ -2449,7 +2477,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           } else {
             measurePoints = [...measurePoints, hitPt]
           }
-          measureHoverPoint = hitPt
+          measureHoverPoint = e.pointerType === 'touch' ? null : hitPt
           measureHoverSnapClose = false
           rebuildMeasureStaticVisuals()
           updateMeasurePreviewVisuals()

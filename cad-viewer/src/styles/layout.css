@@ -14161,6 +14161,29 @@ body {
   cursor: crosshair !important;
 }
 
+/* Pulso visual discreto de mira ao tocar para medir no 3D em dispositivos touch */
+@keyframes bimTapPulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.65);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.55);
+    opacity: 0;
+  }
+}
+
+.bim-measure-tap-pulse {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #facc15;
+  box-shadow: 0 0 0 2px rgba(6, 16, 34, 0.7);
+  pointer-events: none;
+  animation: bimTapPulse 320ms ease-out forwards;
+}
+
 /* Elementos exclusivos de Mobile/Tablet permanecem ocultos no Desktop */
 .mobile-tab-bar,
 .mobile-more-sheet,
@@ -14168,22 +14191,140 @@ body {
 .mobile-sheet-bar,
 .viewer-touch-dock,
 .bim-touch-dock,
+.bim-tool-sheet,
 .cad-sheet-backdrop,
 .bim-sheet-backdrop,
 .bim-touch-only-btn,
-.bim-touch-dpad {
+.bim-touch-walk-layer {
   display: none;
 }
 
-/* Garante controles de toque no Passeio 1ª Pessoa em qualquer dispositivo touch (ex.: iPad Pro) */
-@media (pointer: coarse) {
-  .bim-touch-only-btn {
-    display: inline-flex;
-  }
+/* Controles de 1ª Pessoa por Toque (Joystick Analógico Esquerdo + Controles Direitos) */
+.bim-view.is-bim-touch .bim-touch-only-btn {
+  display: inline-flex;
+}
 
-  .bim-touch-dpad:not([hidden]) {
-    display: flex;
-  }
+.bim-view.is-bim-touch .bim-touch-walk-layer:not([hidden]) {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bim-touch-joystick {
+  position: absolute;
+  left: 16px;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  background: rgba(6, 16, 34, 0.68);
+  border: 1.5px solid rgba(147, 197, 253, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 10px 28px rgba(2, 8, 20, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.bim-touch-joystick.is-active {
+  border-color: rgba(250, 204, 21, 0.8);
+  background: rgba(8, 22, 46, 0.82);
+}
+
+.bim-touch-joystick__ring {
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: 1px dashed rgba(147, 197, 253, 0.22);
+  pointer-events: none;
+}
+
+.bim-touch-joystick__dir {
+  position: absolute;
+  font-size: 9px;
+  color: rgba(147, 197, 253, 0.55);
+  line-height: 1;
+}
+
+.bim-touch-joystick__dir--n { top: 4px; left: 50%; transform: translateX(-50%); }
+.bim-touch-joystick__dir--s { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.bim-touch-joystick__dir--w { left: 5px; top: 50%; transform: translateY(-50%); }
+.bim-touch-joystick__dir--e { right: 5px; top: 50%; transform: translateY(-50%); }
+
+.bim-touch-joystick__knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(29, 99, 200, 0.95), rgba(9, 29, 61, 0.96));
+  border: 2px solid #facc15;
+  box-shadow: 0 4px 14px rgba(2, 8, 20, 0.72), inset 0 0 8px rgba(250, 204, 21, 0.25);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.bim-touch-right-controls {
+  position: absolute;
+  right: 14px;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.bim-touch-elev-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fef08a;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(6, 16, 34, 0.85);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+}
+
+.bim-touch-ctrl-btn {
+  min-width: 46px;
+  min-height: 42px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(147, 197, 253, 0.34);
+  background: rgba(6, 16, 34, 0.84);
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 16px rgba(2, 8, 20, 0.52);
+}
+
+.bim-touch-ctrl-btn--height,
+.bim-touch-ctrl-btn--noclip {
+  font-size: 11px;
+  min-height: 36px;
+  padding: 0 9px;
+}
+
+.bim-touch-ctrl-btn.is-pressed,
+.bim-touch-ctrl-btn.is-active,
+.bim-touch-ctrl-btn:active {
+  background: rgba(250, 204, 21, 0.24);
+  border-color: #facc15;
+  color: #fef08a;
 }
 
 /* ── Tablet & Mobile (< 1024px): Visualizador CAD/BIM 100% tela + Dock + Bottom Sheets ── */
@@ -14370,8 +14511,21 @@ body {
     box-shadow: 0 14px 36px rgba(2, 8, 20, 0.72);
   }
 
-  .bim-touch-dock.is-hidden-for-walk {
-    display: none !important;
+  .bim-touch-dock {
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .bim-touch-dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bim-touch-dock .viewer-touch-dock__btn {
+    flex: 0 0 auto;
+    min-width: 62px;
+    min-height: 44px;
   }
 
   .viewer-touch-dock__btn {
@@ -14492,116 +14646,137 @@ body {
     pointer-events: auto;
   }
 
-  .bim-touch-views-popover {
-    position: absolute;
-    bottom: calc(100% + 10px);
-    right: 12px;
-    min-width: 185px;
-    padding: 6px;
-    border-radius: 12px;
-    background: rgba(6, 16, 34, 0.96);
-    border: 1px solid rgba(147, 197, 253, 0.3);
-    border-top: 2px solid #facc15;
-    backdrop-filter: blur(14px);
-    box-shadow: 0 14px 36px rgba(2, 8, 20, 0.78);
+  /* Bottom Sheet para Vistas & Plano de Corte (< 1024px) */
+  .bim-tool-sheet {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    z-index: 85;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100vw;
+    max-height: 70dvh;
+    z-index: 96;
+    border-radius: 16px 16px 0 0;
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    border-top: 2px solid #facc15;
+    background: rgba(6, 16, 34, 0.98);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 -18px 46px rgba(2, 8, 20, 0.8);
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    transform: translateY(0);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .bim-touch-views-popover[hidden] {
+  .bim-tool-sheet[hidden] {
     display: none !important;
   }
 
-  .bim-touch-views-popover .bim-fs-menu-item {
-    min-height: 38px;
-    font-size: 12.5px;
-    text-align: left;
-    padding: 0 12px;
-  }
-
-  .bim-fs-menu-item--accent {
-    border-top: 1px solid rgba(147, 197, 253, 0.18);
-    margin-top: 2px;
-    padding-top: 4px;
-    color: #fef08a !important;
-    font-weight: 700 !important;
-  }
-
-  /* Controles de Toque 1ª Pessoa (D-Pad + Botão Teleporte) */
-  .bim-touch-only-btn {
-    display: inline-flex;
-  }
-
-  .bim-touch-dpad:not([hidden]) {
-    display: flex;
-    align-items: flex-end;
-    gap: 8px;
-    position: absolute;
-    left: 12px;
-    bottom: calc(82px + env(safe-area-inset-bottom));
-    z-index: 25;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  .bim-touch-dpad__cross {
-    display: grid;
-    grid-template-columns: repeat(3, 40px);
-    grid-template-rows: repeat(3, 40px);
-    gap: 3px;
-  }
-
-  .bim-touch-dpad__btn--up {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .bim-touch-dpad__btn--left {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .bim-touch-dpad__btn--right {
-    grid-column: 3;
-    grid-row: 2;
-  }
-
-  .bim-touch-dpad__btn--down {
-    grid-column: 2;
-    grid-row: 3;
-  }
-
-  .bim-touch-dpad__vert {
+  .bim-tool-sheet__body {
+    padding: 14px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 12px;
+    overflow-y: auto;
   }
 
-  .bim-touch-dpad__btn {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    border: 1px solid rgba(147, 197, 253, 0.32);
-    background: rgba(6, 16, 34, 0.84);
+  .bim-tool-sheet__body[hidden] {
+    display: none !important;
+  }
+
+  .bim-tool-sheet__views-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .bim-tool-sheet__btn {
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    background: rgba(15, 32, 60, 0.72);
     color: #f8fafc;
-    font-size: 14px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
     cursor: pointer;
-    touch-action: none;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 6px 16px rgba(2, 8, 20, 0.52);
   }
 
-  .bim-touch-dpad__btn.is-pressed,
-  .bim-touch-dpad__btn:active {
-    background: rgba(250, 204, 21, 0.28);
+  .bim-tool-sheet__btn--wide {
+    grid-column: 1 / -1;
+  }
+
+  .bim-tool-sheet__btn.is-active,
+  .bim-tool-sheet__btn:active {
+    background: rgba(250, 204, 21, 0.22);
     border-color: #facc15;
     color: #fef08a;
+  }
+
+  .bim-tool-sheet__check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 42px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    background: rgba(15, 32, 60, 0.6);
+    border: 1px solid rgba(147, 197, 253, 0.22);
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .bim-tool-sheet__check input {
+    width: 20px;
+    height: 20px;
+    accent-color: #facc15;
+  }
+
+  .bim-tool-sheet__field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: #93c5fd;
+  }
+
+  .bim-tool-sheet__field select {
+    min-height: 42px;
+    font-size: 13px;
+  }
+
+  .bim-touch-slider {
+    width: 100% !important;
+    height: 32px;
+    accent-color: #facc15;
+  }
+
+  /* Em < 1024px, o Dock Rolável + Joystick + Controles Direitos substituem a barra desktop do Walk */
+  .bim-walk-hud {
+    display: none !important;
+  }
+
+  /* Levantamento de Materiais abre como Bottom Sheet limpo em telas < 1024px */
+  .bim-mat-dock {
+    top: 10px !important;
+    right: 10px !important;
+  }
+
+  .bim-mat-card {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100% !important;
+    max-width: 100vw !important;
+    max-height: 76dvh !important;
+    border-radius: 16px 16px 0 0 !important;
+    z-index: 96;
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   /* Evita sobreposição de HUDs flutuantes do 3D em telas estreitas */
@@ -14609,23 +14784,6 @@ body {
     max-width: calc(100vw - 24px) !important;
     left: 12px !important;
     right: 12px;
-  }
-
-  .bim-mat-dock {
-    top: 12px !important;
-    right: 10px !important;
-    max-width: calc(100vw - 20px);
-  }
-
-  .bim-walk-hud {
-    max-width: calc(100vw - 16px);
-    bottom: calc(10px + env(safe-area-inset-bottom)) !important;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .bim-walk-hud__top {
-    flex-wrap: nowrap;
   }
 
   .bim-fs-pill {
@@ -14921,18 +15079,31 @@ body {
     grid-template-columns: minmax(0, 1fr) !important;
   }
 
-  .viewer-touch-dock,
-  .bim-touch-dock {
+  .viewer-touch-dock {
     width: calc(100vw - 14px);
     justify-content: space-between;
     padding: 4px 5px;
     gap: 2px;
   }
 
-  .viewer-touch-dock__btn {
+  .viewer-touch-dock .viewer-touch-dock__btn {
     flex: 1 1 0;
     min-width: 0;
     padding: 5px 4px;
+    font-size: 10px;
+  }
+
+  .bim-touch-dock {
+    width: calc(100vw - 14px);
+    justify-content: flex-start;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .bim-touch-dock .viewer-touch-dock__btn {
+    flex: 0 0 auto;
+    min-width: 60px;
+    padding: 5px 8px;
     font-size: 10px;
   }
 }
