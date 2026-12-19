@@ -167,29 +167,73 @@ export async function apiRequestJson<T>(
   return (await response.json()) as T
 }
 
+export interface BlobRequestOptions extends RequestOptions {
+  timeoutMs?: number
+  onProgress?: (loadedBytes: number, totalBytes: number | null) => void
+}
+
 export async function apiRequestBlob(
   path: string,
-  options: RequestOptions = {}
+  options: BlobRequestOptions = {}
 ): Promise<{ blob: Blob; response: Response }> {
   const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`
+  const timeoutMs = options.timeoutMs ?? 30_000
 
+  const controller = new AbortController()
+  let timedOut = false
+  let timerId: number | null = null
+
+  const armTimeout = (): void => {
+    if (timerId !== null) window.clearTimeout(timerId)
+    if (timeoutMs > 0) {
+      timerId = window.setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, timeoutMs)
+    }
+  }
+  const clearTimer = (): void => {
+    if (timerId !== null) {
+      window.clearTimeout(timerId)
+      timerId = null
+    }
+  }
+  const onExternalAbort = (): void => controller.abort()
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort()
+    else options.signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  armTimeout()
   let response: Response
   try {
     response = await fetch(url, {
       method: options.method ?? 'GET',
       headers: buildHeaders(options, false),
       credentials: 'include',
-      signal: options.signal
+      signal: controller.signal
     })
-  } catch {
+  } catch (err) {
+    clearTimer()
+    options.signal?.removeEventListener('abort', onExternalAbort)
+    if (timedOut) {
+      throw new ApiError(
+        408,
+        'DOWNLOAD_TIMEOUT',
+        `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido ao conectar/baixar o arquivo do servidor. Verifique sua conexão.`
+      )
+    }
+    const detail = err instanceof Error && err.message ? ` (${err.message})` : ''
     throw new ApiError(
       0,
       'NETWORK_ERROR',
-      `Não foi possível baixar o arquivo da API (${API_BASE_URL}).`
+      `Não foi possível baixar o arquivo da API${detail}.`
     )
   }
 
   if (!response.ok) {
+    clearTimer()
+    options.signal?.removeEventListener('abort', onExternalAbort)
     const apiError = await parseErrorResponse(response)
     if (response.status === 401 && !options.skipAuth) {
       if (options.suppressUnauthorizedEvent) {
@@ -201,6 +245,56 @@ export async function apiRequestBlob(
     throw apiError
   }
 
-  const blob = await response.blob()
-  return { blob, response }
+  try {
+    const contentLengthHeader = response.headers.get('content-length')
+    const totalBytes =
+      contentLengthHeader && Number.isFinite(Number(contentLengthHeader)) && Number(contentLengthHeader) > 0
+        ? Number(contentLengthHeader)
+        : null
+
+    if (options.onProgress && response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader()
+      const chunks: BlobPart[] = []
+      let loaded = 0
+      while (true) {
+        armTimeout()
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value) {
+          chunks.push(value)
+          loaded += value.byteLength
+          options.onProgress(loaded, totalBytes)
+        }
+      }
+      clearTimer()
+      const contentType = response.headers.get('content-type') || 'application/octet-stream'
+      const blob = new Blob(chunks, { type: contentType })
+      return { blob, response }
+    }
+
+    armTimeout()
+    const blob = await response.blob()
+    clearTimer()
+    options.onProgress?.(blob.size, totalBytes ?? blob.size)
+    return { blob, response }
+  } catch (err) {
+    clearTimer()
+    if (timedOut) {
+      throw new ApiError(
+        408,
+        'DOWNLOAD_TIMEOUT',
+        `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido durante o download do arquivo. Tente novamente em uma conexão mais estável.`
+      )
+    }
+    throw new ApiError(
+      0,
+      'DOWNLOAD_ERROR',
+      err instanceof Error
+        ? `Falha ao ler os dados do arquivo baixado: ${err.message}`
+        : 'Falha ao ler os dados do arquivo baixado.'
+    )
+  } finally {
+    clearTimer()
+    options.signal?.removeEventListener('abort', onExternalAbort)
+  }
 }

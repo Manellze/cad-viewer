@@ -47,6 +47,22 @@ export interface BimWalkCameraSnapshot {
   hitZ?: number | null
 }
 
+export interface BimCameraPersistState {
+  navMode: BimNavigationMode
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  eyeHeightM: BimEyeHeightPreset
+  targetX: number
+  targetY: number
+  targetZ: number
+  radius: number
+  theta: number
+  phi: number
+}
+
 export interface BimAnnotationPin {
   id: string
   number: number
@@ -160,6 +176,7 @@ export interface BimViewerOptions {
   onMeasureChange?: (state: BimMeasureState) => void
   onPinClicked?: (pinId: string, screenPos: { clientX: number; clientY: number }) => void
   onAnnotateHereShortcut?: () => void
+  onSuspendSaveState?: (cameraState: BimCameraPersistState) => void
 }
 
 export interface LoadedGltfSummary {
@@ -170,7 +187,8 @@ export interface LoadedGltfSummary {
 export interface BimViewerController {
   loadMeshes: (
     meshes: IfcMeshGeometryData[],
-    classByExpressId?: ReadonlyMap<number, string>
+    classByExpressId?: ReadonlyMap<number, string>,
+    onProgress?: (ratio: number) => void
   ) => Promise<void>
   loadGltfFile: (file: File) => Promise<LoadedGltfSummary>
   setViewPreset: (preset: BimViewPreset) => void
@@ -187,6 +205,9 @@ export interface BimViewerController {
   clearMeasurement: () => void
   getWalkCameraSnapshot: () => BimWalkCameraSnapshot
   applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot, animate?: boolean) => void
+  getFullCameraState: () => BimCameraPersistState
+  restoreFullCameraState: (state: BimCameraPersistState) => void
+  requestRender: () => void
   setAnnotationPins: (pins: BimAnnotationPin[]) => void
   setNoclip: (enabled: boolean) => void
   setClipState: (state: ClipPlaneState) => void
@@ -278,6 +299,30 @@ function disposeMaterialWithTextures(material: ThreeTypes.Material): void {
   material.dispose()
 }
 
+function disposeObject3DTree(rootObj: ThreeTypes.Object3D): void {
+  const seenGeos = new Set<ThreeTypes.BufferGeometry>()
+  const seenMats = new Set<ThreeTypes.Material>()
+  rootObj.traverse((node) => {
+    const rec = node as unknown as {
+      geometry?: ThreeTypes.BufferGeometry
+      material?: ThreeTypes.Material | ThreeTypes.Material[]
+    }
+    if (rec.geometry && !seenGeos.has(rec.geometry)) {
+      seenGeos.add(rec.geometry)
+      rec.geometry.dispose()
+    }
+    if (rec.material) {
+      const mats = Array.isArray(rec.material) ? rec.material : [rec.material]
+      for (const m of mats) {
+        if (!seenMats.has(m)) {
+          seenMats.add(m)
+          disposeMaterialWithTextures(m)
+        }
+      }
+    }
+  })
+}
+
 function colorKeyOf(color: [number, number, number, number]): string {
   return `${Math.round(color[0] * 255)},${Math.round(color[1] * 255)},${Math.round(color[2] * 255)},${Math.round(color[3] * 100)}`
 }
@@ -353,13 +398,23 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     onWalkStatusChange,
     onMeasureChange,
     onPinClicked,
-    onAnnotateHereShortcut
+    onAnnotateHereShortcut,
+    onSuspendSaveState
   } = options
 
   const HUMAN_EYE_HEIGHT_M = 1.7
   const ORBIT_FOV = 45
   const WALK_FOV = 65
   const WALL_COLLISION_DIST_M = 0.45
+  const isTouchDevice =
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia('(max-width: 1023px)').matches
+
+  const yieldToUiFrame = (): Promise<void> =>
+    new Promise((resolve) => {
+      window.setTimeout(resolve, 0)
+    })
 
   let THREE: ThreeModule | null = null
   let renderer: ThreeTypes.WebGLRenderer | null = null
@@ -378,6 +433,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   let meshEntries: MeshEntry[] = []
   let batchedEntries: BatchedMeshEntry[] = []
+  let sharedHighlightMaterial: ThreeTypes.MeshStandardMaterial | null = null
   let pinDisposables: Array<{
     texture: ThreeTypes.CanvasTexture
     spriteMat: ThreeTypes.SpriteMaterial
@@ -405,6 +461,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let walkLoopLastTime = 0
   let resizeObserver: ResizeObserver | null = null
   let disposed = false
+  let isPageHidden = document.hidden
+  let isWebglContextLost = false
   let canvasTheme: 'dark' | 'light' = 'dark'
   let highPerformanceMode = false
   let wheelIdleTimer: number | null = null
@@ -1451,6 +1509,58 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     return Math.atan2(Math.sin(toRad - fromRad), Math.cos(toRad - fromRad))
   }
 
+  function getFullCameraState(): BimCameraPersistState {
+    const base =
+      navMode === 'walk'
+        ? { x: walkPos.x, y: walkPos.y, z: walkPos.z }
+        : camera
+          ? { x: camera.position.x, y: camera.position.y, z: camera.position.z }
+          : { x: walkPos.x, y: walkPos.y, z: walkPos.z }
+    return {
+      navMode,
+      x: Math.round(base.x * 1000) / 1000,
+      y: Math.round(base.y * 1000) / 1000,
+      z: Math.round(base.z * 1000) / 1000,
+      yaw: Math.round(walkYaw * 1000) / 1000,
+      pitch: Math.round(walkPitch * 1000) / 1000,
+      eyeHeightM: targetEyeHeightM,
+      targetX: Math.round(target.x * 1000) / 1000,
+      targetY: Math.round(target.y * 1000) / 1000,
+      targetZ: Math.round(target.z * 1000) / 1000,
+      radius: Math.round(radius * 1000) / 1000,
+      theta: Math.round(theta * 1000) / 1000,
+      phi: Math.round(phi * 1000) / 1000
+    }
+  }
+
+  function restoreFullCameraState(state: BimCameraPersistState): void {
+    target = { x: state.targetX, y: state.targetY, z: state.targetZ }
+    radius = Math.max(1.2, Math.min(400, state.radius))
+    theta = state.theta
+    phi = Math.max(0.08, Math.min(Math.PI - 0.08, state.phi))
+    targetEyeHeightM = state.eyeHeightM
+    currentEyeHeightM = state.eyeHeightM
+
+    if (state.navMode === 'walk') {
+      applyWalkCameraSnapshot(
+        {
+          x: state.x,
+          y: state.y,
+          z: state.z,
+          yaw: state.yaw,
+          pitch: state.pitch,
+          eyeHeightM: state.eyeHeightM
+        },
+        false
+      )
+    } else {
+      navMode = 'orbit'
+      if (camera) camera.fov = ORBIT_FOV
+      updateCameraPosition()
+      emitWalkStatus(true)
+    }
+  }
+
   function applyWalkCameraSnapshot(snapshot: BimWalkCameraSnapshot, animate = true): void {
     const wasOrbit = navMode !== 'walk'
     const startSnap = getWalkCameraSnapshot()
@@ -1695,6 +1805,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
 
       if (changed) {
+        applyRendererPixelRatio(true)
+        schedulePixelRatioRestore()
         updateWalkCamera()
       }
 
@@ -1783,6 +1895,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     const camX = camera.position.x
     const camY = camera.position.y
     const camZ = camera.position.z
+    // Em arquivos grandes (> 50 MB / Modo Alto Desempenho) ou touch, oculta microdetalhes distantes mais agressivamente
+    const minProjectedPx = highPerformanceMode ? 3.5 : isTouchDevice ? 2.4 : 1.5
 
     for (const entry of meshEntries) {
       if (entry.boundingRadius <= 0) {
@@ -1794,22 +1908,28 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const dz = entry.boundingCenter[2] - camZ
       const dist = Math.max(0.01, Math.hypot(dx, dy, dz))
       const projectedPx = (entry.boundingRadius * viewportHeight) / (dist * tanHalfFov)
-      entry.mesh.visible = projectedPx >= 1.5
+      entry.mesh.visible = projectedPx >= minProjectedPx
     }
   }
 
-  function renderOnce(): void {
-    if (disposed || !renderer || !scene || !camera) return
+  /**
+   * Renderização sob demanda (On-Demand Rendering): agenda 1 único frame por interação.
+   * Em repouso absoluto, uso de CPU/GPU cai próximo a zero.
+   */
+  function requestRender(): void {
+    if (disposed || isPageHidden || isWebglContextLost || !renderer || !scene || !camera) return
     if (rafId !== null) return
     rafId = window.requestAnimationFrame(() => {
       rafId = null
-      if (!disposed && renderer && scene && camera) {
+      if (!disposed && !isPageHidden && !isWebglContextLost && renderer && scene && camera) {
         applyMicroscopicDetailCulling()
         updateMeasureScreenOverlays()
         renderer.render(scene, camera)
       }
     })
   }
+
+  const renderOnce = requestRender
 
   function applyClipPlane(): void {
     if (!THREE || !renderer || !clipPlane) return
@@ -1864,8 +1984,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     for (const entry of meshEntries) {
       entry.baseMaterial.clippingPlanes = planes
       entry.baseMaterial.needsUpdate = true
-      entry.highlightMaterial.clippingPlanes = planes
-      entry.highlightMaterial.needsUpdate = true
+    }
+    if (sharedHighlightMaterial) {
+      sharedHighlightMaterial.clippingPlanes = planes
+      sharedHighlightMaterial.needsUpdate = true
     }
     for (const batch of batchedEntries) {
       batch.material.clippingPlanes = planes
@@ -1912,11 +2034,18 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000)
 
-    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    // Modo leve automático para Tablet / Mobile: reduz RAM/VRAM e evita travamento WebGL
+    renderer = new THREE.WebGLRenderer({
+      antialias: !isTouchDevice,
+      powerPreference: isTouchDevice ? 'default' : 'high-performance',
+      preserveDrawingBuffer: false
+    })
+    renderer.setPixelRatio(isTouchDevice ? 1 : Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(width, height)
     renderer.localClippingEnabled = false
     renderer.domElement.className = 'bim-webgl-canvas'
+    renderer.domElement.addEventListener('webglcontextlost', handleWebglContextLost, false)
+    renderer.domElement.addEventListener('webglcontextrestored', handleWebglContextRestored, false)
     measureLabelsOverlayEl = document.createElement('div')
     measureLabelsOverlayEl.className = 'bim-measure-labels-layer'
     measureLabelsOverlayEl.setAttribute('aria-hidden', 'true')
@@ -1980,6 +2109,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('blur', handleWindowBlur)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('pagehide', handlePageHide)
 
     resizeObserver = new ResizeObserver(() => {
       if (!renderer || !camera || !scene) return
@@ -2001,8 +2132,61 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     e.preventDefault()
   }
 
+  function handleWebglContextLost(e: Event): void {
+    e.preventDefault()
+    isWebglContextLost = true
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    stopWalkLoop()
+    console.warn('[BimViewer] webglcontextlost capturado — renderização pausada até restauração.')
+  }
+
+  function handleWebglContextRestored(): void {
+    isWebglContextLost = false
+    if (disposed) return
+    applyRendererPixelRatio(false)
+    requestRender()
+  }
+
+  function handlePageHide(): void {
+    if (disposed || meshEntries.length === 0) return
+    onSuspendSaveState?.(getFullCameraState())
+  }
+
+  function handleVisibilityChange(): void {
+    if (disposed) return
+    isPageHidden = document.hidden
+    if (isPageHidden) {
+      // Pausa loops de renderização e salva estado da câmera sem descartar o modelo em memória
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      stopWalkLoop()
+      pressedKeys.clear()
+      touchWalkInput.forward = 0
+      touchWalkInput.right = 0
+      touchWalkInput.vertical = 0
+      activeTouchPointers.clear()
+      activeDragPointerId = null
+      dragMode = 'none'
+      if (meshEntries.length > 0) {
+        onSuspendSaveState?.(getFullCameraState())
+      }
+    } else if (!isWebglContextLost) {
+      // Ao voltar do segundo plano, apenas redesenha a cena já existente em memória
+      requestRender()
+    }
+  }
+
   function applyRendererPixelRatio(isInteracting: boolean): void {
     if (!renderer) return
+    if (isTouchDevice) {
+      renderer.setPixelRatio(1)
+      return
+    }
     const dpr = window.devicePixelRatio || 1
     if (isInteracting) {
       renderer.setPixelRatio(highPerformanceMode ? 0.85 : 1)
@@ -2578,25 +2762,38 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     updateCameraPosition()
   }
 
+  function getSharedHighlightMaterial(threeMod: ThreeModule): ThreeTypes.MeshStandardMaterial {
+    if (!sharedHighlightMaterial) {
+      sharedHighlightMaterial = new threeMod.MeshStandardMaterial({
+        color: new threeMod.Color('#38bdf8'),
+        emissive: new threeMod.Color('#0284c7'),
+        emissiveIntensity: 0.35,
+        roughness: 0.35,
+        metalness: 0.15,
+        side: threeMod.DoubleSide
+      })
+    }
+    return sharedHighlightMaterial
+  }
+
   function clearScene(): void {
     if (modelGroup) {
-      for (const entry of meshEntries) {
-        entry.mesh.geometry.dispose()
-        disposeMaterialWithTextures(entry.baseMaterial)
-        disposeMaterialWithTextures(entry.highlightMaterial)
-        modelGroup.remove(entry.mesh)
+      disposeObject3DTree(modelGroup)
+      while (modelGroup.children.length > 0) {
+        modelGroup.remove(modelGroup.children[0])
       }
+      modelGroup.visible = true
     }
     if (batchedGroup) {
-      for (const batch of batchedEntries) {
-        batch.mesh.geometry.dispose()
-        disposeMaterialWithTextures(batch.material)
-        batchedGroup.remove(batch.mesh)
+      disposeObject3DTree(batchedGroup)
+      while (batchedGroup.children.length > 0) {
+        batchedGroup.remove(batchedGroup.children[0])
       }
       batchedGroup.visible = false
     }
-    if (modelGroup) {
-      modelGroup.visible = true
+    if (sharedHighlightMaterial) {
+      disposeMaterialWithTextures(sharedHighlightMaterial)
+      sharedHighlightMaterial = null
     }
     clearPins()
     pendingPins = []
@@ -2617,7 +2814,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     cameraFlyAnim = null
     emitWalkStatus(true)
     emitMeasureState()
-    renderOnce()
+    requestRender()
   }
 
   function fitModelView(): void {
@@ -2700,7 +2897,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   async function loadMeshes(
     meshes: IfcMeshGeometryData[],
-    classByExpressId?: ReadonlyMap<number, string>
+    classByExpressId?: ReadonlyMap<number, string>,
+    onProgress?: (ratio: number) => void
   ): Promise<void> {
     await ensureInitialized()
     if (!THREE || !modelGroup) return
@@ -2711,7 +2909,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     // 1) Agrupa sub-geometrias por (expressID + cor) para reduzir draw calls mantendo seleção individual
     const byElementColor = new Map<string, IfcMeshGeometryData[]>()
-    // 2) Agrupa todas as geometrias estáticas por cor para batching de 1 draw call por cor quando sem seleção
+    // 2) No desktop, agrupa por cor para 1 draw call por cor; em tablet/mobile pula cópia dupla para economizar 50% de VRAM
+    const buildBatchedCopy = !isTouchDevice
     const byColor = new Map<string, IfcMeshGeometryData[]>()
 
     for (const item of meshes) {
@@ -2721,12 +2920,21 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       if (elemList) elemList.push(item)
       else byElementColor.set(elemKey, [item])
 
-      const colorList = byColor.get(cKey)
-      if (colorList) colorList.push(item)
-      else byColor.set(cKey, [item])
+      if (buildBatchedCopy) {
+        const colorList = byColor.get(cKey)
+        if (colorList) colorList.push(item)
+        else byColor.set(cKey, [item])
+      }
     }
 
+    const totalGroups = Math.max(1, byElementColor.size)
+    let processedGroups = 0
+    let lastYieldAt = performance.now()
+
+    const highlightMaterial = getSharedHighlightMaterial(THREE)
+
     for (const groupParts of byElementColor.values()) {
+      if (disposed) return
       const first = groupParts[0]
       const geometry = mergeIfcGeometryParts(THREE, groupParts)
       const [r, g, b, a] = first.color
@@ -2736,15 +2944,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         metalness: 0.08,
         transparent: a < 0.99,
         opacity: a,
-        side: THREE.DoubleSide
-      })
-
-      const highlightMaterial = new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#38bdf8'),
-        emissive: new THREE.Color('#0284c7'),
-        emissiveIntensity: 0.35,
-        roughness: 0.35,
-        metalness: 0.15,
         side: THREE.DoubleSide
       })
 
@@ -2768,11 +2967,21 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       if (geometry.boundingBox) {
         box.union(geometry.boundingBox)
       }
+
+      processedGroups += 1
+      if (processedGroups % 40 === 0 && performance.now() - lastYieldAt >= 18) {
+        onProgress?.(Math.min(0.85, (processedGroups / totalGroups) * 0.85))
+        await yieldToUiFrame()
+        lastYieldAt = performance.now()
+      }
     }
 
-    // Constrói camada mesclada por cor quando há muitos elementos (> 24) para reduzir draw calls na GPU
-    if (batchedGroup && meshEntries.length > 24) {
+    // Constrói camada mesclada por cor apenas no Desktop quando há muitos elementos (> 24)
+    if (buildBatchedCopy && batchedGroup && meshEntries.length > 24) {
+      let bIdx = 0
+      const bTotal = Math.max(1, byColor.size)
       for (const colorParts of byColor.values()) {
+        if (disposed) return
         const first = colorParts[0]
         const mergedGeo = mergeIfcGeometryParts(THREE, colorParts)
         const [r, g, b, a] = first.color
@@ -2787,6 +2996,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const batchMesh = new THREE.Mesh(mergedGeo, batchMat)
         batchedGroup.add(batchMesh)
         batchedEntries.push({ mesh: batchMesh, material: batchMat })
+        bIdx += 1
+        if (bIdx % 12 === 0 && performance.now() - lastYieldAt >= 18) {
+          onProgress?.(0.85 + (bIdx / bTotal) * 0.14)
+          await yieldToUiFrame()
+          lastYieldAt = performance.now()
+        }
       }
       batchedGroup.visible = true
       modelGroup.visible = false
@@ -2794,6 +3009,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       batchedGroup.visible = false
       modelGroup.visible = true
     }
+
+    onProgress?.(1)
 
     if (!box.isEmpty()) {
       bboxMin = { x: box.min.x, y: box.min.y, z: box.min.z }
@@ -2821,11 +3038,20 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     const rawData: ArrayBuffer | string = isGlb ? await file.arrayBuffer() : await file.text()
 
     const gltf = await new Promise<{ scene: ThreeTypes.Group }>((resolve, reject) => {
+      const tid = window.setTimeout(() => {
+        reject(new Error(`Tempo limite (30s) excedido ao interpretar malhas 3D de "${file.name}".`))
+      }, 30_000)
       loader.parse(
         rawData,
         '',
-        (parsed) => resolve(parsed as unknown as { scene: ThreeTypes.Group }),
-        (err) => reject(err instanceof Error ? err : new Error(String(err)))
+        (parsed) => {
+          window.clearTimeout(tid)
+          resolve(parsed as unknown as { scene: ThreeTypes.Group })
+        },
+        (err) => {
+          window.clearTimeout(tid)
+          reject(err instanceof Error ? err : new Error(String(err)))
+        }
       )
     })
 
@@ -2833,11 +3059,24 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     const box = new THREE.Box3()
     const elements: Array<{ expressID: number; name: string }> = []
-    let nextId = 1
+    const highlightMaterial = getSharedHighlightMaterial(THREE)
+    const rawMeshes: ThreeTypes.Mesh[] = []
 
     gltf.scene.updateMatrixWorld(true)
     gltf.scene.traverse((obj) => {
-      if (!(obj instanceof THREE!.Mesh)) return
+      if (obj instanceof THREE!.Mesh) {
+        rawMeshes.push(obj)
+      }
+    })
+
+    let nextId = 1
+    let lastYieldAt = performance.now()
+    const gltfByColor = new Map<string, Array<{ geom: ThreeTypes.BufferGeometry; color: ThreeTypes.Color }>>()
+    const buildBatchedCopy = !isTouchDevice
+
+    for (let i = 0; i < rawMeshes.length; i += 1) {
+      if (disposed) break
+      const obj = rawMeshes[i]
       const geom = obj.geometry.clone()
       geom.applyMatrix4(obj.matrixWorld)
       geom.computeBoundingBox()
@@ -2845,29 +3084,21 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
       const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material
       const baseColor =
-        srcMat && 'color' in srcMat && srcMat.color instanceof THREE!.Color
+        srcMat && 'color' in srcMat && srcMat.color instanceof THREE.Color
           ? srcMat.color.clone()
-          : new THREE!.Color('#cbd5e1')
+          : new THREE.Color('#cbd5e1')
 
-      const baseMaterial = new THREE!.MeshStandardMaterial({
+      const baseMaterial = new THREE.MeshStandardMaterial({
         color: baseColor,
         roughness: 0.58,
         metalness: 0.12,
-        side: THREE!.DoubleSide
-      })
-      const highlightMaterial = new THREE!.MeshStandardMaterial({
-        color: new THREE!.Color('#38bdf8'),
-        emissive: new THREE!.Color('#0284c7'),
-        emissiveIntensity: 0.35,
-        roughness: 0.35,
-        metalness: 0.15,
-        side: THREE!.DoubleSide
+        side: THREE.DoubleSide
       })
 
-      const mesh = new THREE!.Mesh(geom, baseMaterial)
+      const mesh = new THREE.Mesh(geom, baseMaterial)
       const expressID = nextId
       nextId += 1
-      modelGroup!.add(mesh)
+      modelGroup.add(mesh)
       const sphere = geom.boundingSphere
       meshEntries.push({
         expressID,
@@ -2886,7 +3117,77 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       if (geom.boundingBox) {
         box.union(geom.boundingBox)
       }
-    })
+
+      if (buildBatchedCopy) {
+        const cKey = `${Math.round(baseColor.r * 255)},${Math.round(baseColor.g * 255)},${Math.round(baseColor.b * 255)}`
+        const list = gltfByColor.get(cKey)
+        if (list) list.push({ geom, color: baseColor })
+        else gltfByColor.set(cKey, [{ geom, color: baseColor }])
+      }
+
+      if (i % 40 === 39 && performance.now() - lastYieldAt >= 18) {
+        await yieldToUiFrame()
+        lastYieldAt = performance.now()
+      }
+    }
+
+    // Descarta recursos temporários da cena GLTF original após clonagem
+    disposeObject3DTree(gltf.scene)
+
+    // Batching por cor para GLB/GLTF no desktop quando há muitas malhas (> 24)
+    if (buildBatchedCopy && batchedGroup && meshEntries.length > 24) {
+      for (const colorItems of gltfByColor.values()) {
+        const parts: IfcMeshGeometryData[] = []
+        for (const it of colorItems) {
+          const posAttr = it.geom.getAttribute('position')
+          if (!posAttr) continue
+          const normAttr = it.geom.getAttribute('normal')
+          const idxAttr = it.geom.getIndex()
+          const vCount = posAttr.count
+          const positions = new Float32Array(vCount * 3)
+          const normals = new Float32Array(vCount * 3)
+          for (let v = 0; v < vCount; v += 1) {
+            positions[v * 3] = posAttr.getX(v)
+            positions[v * 3 + 1] = posAttr.getY(v)
+            positions[v * 3 + 2] = posAttr.getZ(v)
+            if (normAttr) {
+              normals[v * 3] = normAttr.getX(v)
+              normals[v * 3 + 1] = normAttr.getY(v)
+              normals[v * 3 + 2] = normAttr.getZ(v)
+            } else {
+              normals[v * 3 + 1] = 1
+            }
+          }
+          const indices = idxAttr
+            ? new Uint32Array(idxAttr.array as ArrayLike<number>)
+            : Uint32Array.from({ length: vCount }, (_u, idx) => idx)
+          parts.push({
+            expressID: 0,
+            positions,
+            normals,
+            indices,
+            color: [it.color.r, it.color.g, it.color.b, 1],
+            flatTransformation: []
+          })
+        }
+        if (parts.length === 0) continue
+        const mergedGeo = mergeIfcGeometryParts(THREE, parts)
+        const c = colorItems[0].color
+        const batchMat = new THREE.MeshStandardMaterial({
+          color: c.clone(),
+          roughness: 0.58,
+          metalness: 0.12,
+          side: THREE.DoubleSide
+        })
+        const batchMesh = new THREE.Mesh(mergedGeo, batchMat)
+        batchedGroup.add(batchMesh)
+        batchedEntries.push({ mesh: batchMesh, material: batchMat })
+      }
+      if (batchedEntries.length > 0) {
+        batchedGroup.visible = true
+        modelGroup.visible = false
+      }
+    }
 
     if (!box.isEmpty()) {
       bboxMin = { x: box.min.x, y: box.min.y, z: box.min.z }
@@ -2921,6 +3222,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     clearMeasurement,
     getWalkCameraSnapshot,
     applyWalkCameraSnapshot,
+    getFullCameraState,
+    restoreFullCameraState,
+    requestRender,
     setAnnotationPins,
     setNoclip: (enabled: boolean) => {
       noclip = enabled
@@ -2962,6 +3266,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         renderer.domElement.removeEventListener('wheel', handleWheel)
         renderer.domElement.removeEventListener('dblclick', handleDoubleClick)
         renderer.domElement.removeEventListener('contextmenu', handleContextMenu)
+        renderer.domElement.removeEventListener('webglcontextlost', handleWebglContextLost)
+        renderer.domElement.removeEventListener('webglcontextrestored', handleWebglContextRestored)
       }
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
@@ -2969,30 +3275,26 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('pagehide', handlePageHide)
       clearScene()
-      if (gridHelper) {
-        gridHelper.geometry.dispose()
-        if (Array.isArray(gridHelper.material)) {
-          gridHelper.material.forEach((m) => disposeMaterialWithTextures(m))
-        } else {
-          disposeMaterialWithTextures(gridHelper.material)
-        }
-        gridHelper = null
+      if (scene) {
+        disposeObject3DTree(scene)
       }
-      if (clipPlaneHelper) {
-        clipPlaneHelper.geometry.dispose()
-        if (Array.isArray(clipPlaneHelper.material)) {
-          clipPlaneHelper.material.forEach((m) => disposeMaterialWithTextures(m))
-        } else {
-          disposeMaterialWithTextures(clipPlaneHelper.material)
-        }
-        clipPlaneHelper = null
-      }
+      gridHelper = null
+      clipPlaneHelper = null
       measureLiveLabelEl?.remove()
       measureLiveLabelEl = null
       measureLabelsOverlayEl?.remove()
       measureLabelsOverlayEl = null
-      renderer?.dispose()
+      if (renderer) {
+        try {
+          renderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext()
+        } catch {
+          // Ignora caso o contexto WebGL já tenha sido liberado
+        }
+        renderer.dispose()
+      }
       container.replaceChildren()
     }
   }

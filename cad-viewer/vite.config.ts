@@ -46,6 +46,11 @@ export default defineConfig({
           src: 'node_modules/web-ifc/web-ifc.wasm',
           dest: 'assets',
           rename: { stripBase: true }
+        },
+        {
+          src: 'node_modules/web-ifc/web-ifc.wasm',
+          dest: 'wasm',
+          rename: { stripBase: true }
         }
       ]
     })

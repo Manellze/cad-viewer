@@ -50,6 +50,10 @@ import {
   type QuantitySurveyResult
 } from './quantitySurvey'
 import { logDevPerfMetrics } from '../utils/perfMetrics'
+import {
+  getPerformanceSettings,
+  shouldUseHighPerformanceMode
+} from '../state/performanceSettings'
 import { registerCadConverters, registerDxfConverter } from './registerConverters'
 import {
   DEFAULT_SNAP_TOLERANCE_PX,
@@ -296,6 +300,68 @@ function yieldAnimationFrame(): Promise<void> {
   })
 }
 
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0)
+  })
+}
+
+function isTouchCadDevice(): boolean {
+  return (
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0 ||
+    window.matchMedia('(max-width: 1023px)').matches
+  )
+}
+
+interface DisposableSceneMaterial {
+  dispose?: () => void
+  map?: { dispose?: () => void }
+  alphaMap?: { dispose?: () => void }
+  normalMap?: { dispose?: () => void }
+}
+
+interface InternalSceneNode {
+  visible: boolean
+  name?: string
+  userData?: Record<string, unknown>
+  geometry?: {
+    boundingSphere?: { radius: number } | null
+    computeBoundingSphere?: () => void
+    dispose?: () => void
+  }
+  material?: DisposableSceneMaterial | DisposableSceneMaterial[]
+  traverse?: (cb: (node: InternalSceneNode) => void) => void
+}
+
+function disposeInternalThreeScene(scene: unknown): void {
+  const root = scene as InternalSceneNode | null | undefined
+  if (!root || typeof root.traverse !== 'function') return
+  const seenGeos = new Set<object>()
+  const seenMats = new Set<object>()
+  try {
+    root.traverse((node) => {
+      if (node.geometry && typeof node.geometry.dispose === 'function' && !seenGeos.has(node.geometry)) {
+        seenGeos.add(node.geometry)
+        node.geometry.dispose()
+      }
+      if (node.material) {
+        const mats = Array.isArray(node.material) ? node.material : [node.material]
+        for (const mat of mats) {
+          if (!mat || seenMats.has(mat)) continue
+          seenMats.add(mat)
+          mat.map?.dispose?.()
+          mat.alphaMap?.dispose?.()
+          mat.normalMap?.dispose?.()
+          mat.dispose?.()
+        }
+      }
+    })
+  } catch {
+    // Ignora erro caso a cena interna já tenha sido destruída pelo MLightCAD
+  }
+}
+
 function mapNativeProgress(
   event: AcDbProgressdEventArgs,
   previousPct: number
@@ -402,6 +468,9 @@ export class ViewerEngine {
   private selectionNotifyQueued = false
   private detachViewBindings: (() => void) | null = null
   private detachLayerStoreBindings: (() => void) | null = null
+  private currentFileSizeBytes = 0
+  private pixelRatioRestoreTimer: number | null = null
+  private lodUpdateTimer: number | null = null
 
   constructor(container: HTMLElement) {
     this.container = container
@@ -1359,8 +1428,124 @@ export class ViewerEngine {
       }
     }
 
+    const applyAdaptivePixelRatio = (isInteracting: boolean): void => {
+      try {
+        const internalRenderer = view.renderer?.internalRenderer
+        if (!internalRenderer || typeof internalRenderer.setPixelRatio !== 'function') return
+        if (isTouchCadDevice()) {
+          internalRenderer.setPixelRatio(1)
+          return
+        }
+        const highPerf = shouldUseHighPerformanceMode(this.currentFileSizeBytes)
+        if (isInteracting) {
+          internalRenderer.setPixelRatio(1)
+        } else if (highPerf) {
+          internalRenderer.setPixelRatio(1)
+        } else {
+          internalRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+        }
+      } catch {
+        // Ignora caso o renderer interno não esteja pronto
+      }
+    }
+
+    const schedulePixelRatioRestore = (): void => {
+      if (this.pixelRatioRestoreTimer !== null) {
+        window.clearTimeout(this.pixelRatioRestoreTimer)
+      }
+      this.pixelRatioRestoreTimer = window.setTimeout(() => {
+        this.pixelRatioRestoreTimer = null
+        applyAdaptivePixelRatio(false)
+        try {
+          view.isDirty = true
+        } catch {
+          // ignore
+        }
+      }, 150)
+    }
+
+    const applyLargeFileLodCulling = (): void => {
+      const perf = getPerformanceSettings()
+      const shouldCull =
+        this.hasOpenDocument &&
+        perf.simplifyLargeFiles &&
+        (shouldUseHighPerformanceMode(this.currentFileSizeBytes) ||
+          this.currentFileSizeBytes > 50 * 1024 * 1024)
+      const rootScene = view.internalScene as unknown as InternalSceneNode | undefined
+      if (!rootScene || typeof rootScene.traverse !== 'function') return
+
+      let worldUnitsPerPixel = 0
+      try {
+        const w0 = view.screenToWorld({ x: 0, y: 0 })
+        const w1 = view.screenToWorld({ x: 100, y: 0 })
+        worldUnitsPerPixel = Math.hypot(w1.x - w0.x, w1.y - w0.y) / 100
+      } catch {
+        return
+      }
+      if (!Number.isFinite(worldUnitsPerPixel) || worldUnitsPerPixel <= 0) return
+
+      const minWorldRadius = worldUnitsPerPixel * 1.8
+      let changed = false
+      rootScene.traverse((node) => {
+        if (!node.geometry) return
+        const ud = (node.userData ??= {})
+        const wasHiddenByLod = ud.__acLodHidden === true
+        if (!shouldCull) {
+          if (wasHiddenByLod) {
+            node.visible = true
+            ud.__acLodHidden = false
+            changed = true
+          }
+          return
+        }
+        if (!node.geometry.boundingSphere && typeof node.geometry.computeBoundingSphere === 'function') {
+          node.geometry.computeBoundingSphere()
+        }
+        const radius = node.geometry.boundingSphere?.radius ?? 0
+        const isHatch = typeof node.name === 'string' && /hatch/i.test(node.name)
+        const threshold = isHatch ? minWorldRadius * 2.5 : minWorldRadius
+        if (radius > 0 && radius < threshold) {
+          if (node.visible) {
+            node.visible = false
+            ud.__acLodHidden = true
+            changed = true
+          }
+        } else if (wasHiddenByLod) {
+          node.visible = true
+          ud.__acLodHidden = false
+          changed = true
+        }
+      })
+      if (changed) {
+        view.isDirty = true
+      }
+    }
+
+    const scheduleLodCulling = (): void => {
+      if (this.lodUpdateTimer !== null) {
+        window.clearTimeout(this.lodUpdateTimer)
+      }
+      this.lodUpdateTimer = window.setTimeout(() => {
+        this.lodUpdateTimer = null
+        applyLargeFileLodCulling()
+      }, 120)
+    }
+
+    // Aplica pixelRatio = 1 imediatamente em tablets/celulares
+    applyAdaptivePixelRatio(false)
+
+    const handleCanvasWheelPerf = (): void => {
+      if (!this.hasOpenDocument) return
+      applyAdaptivePixelRatio(true)
+      schedulePixelRatioRestore()
+      scheduleLodCulling()
+    }
+
     const handleViewChanged = (): void => {
       this.emitViewChanged()
+      if (this.hasOpenDocument) {
+        scheduleLodCulling()
+      }
       if (!this.hasOpenDocument || !view.hasCursorPos) {
         return
       }
@@ -1406,6 +1591,8 @@ export class ViewerEngine {
           isPointerDragging = true
           this.emitSnap(null)
         }
+        applyAdaptivePixelRatio(true)
+        schedulePixelRatioRestore()
         return
       }
       isPointerDragging = false
@@ -1424,6 +1611,7 @@ export class ViewerEngine {
 
     const handleCanvasPointerUpGlobal = (event: PointerEvent): void => {
       isPointerDragging = false
+      schedulePixelRatioRestore()
       if (this.hasOpenDocument) {
         lastPointerClient = { x: event.clientX, y: event.clientY }
       }
@@ -1519,28 +1707,94 @@ export class ViewerEngine {
       }
     }
 
-    const handleWebglContextLost = (event: Event): void => {
-      event.preventDefault()
-      // Ignora eventos espúrios enquanto o canvas CAD está oculto (ex.: modo Comparar/BIM) ou sendo liberado
-      if (this.isReleasingContext || this.container.offsetParent === null) {
+    let isCadContextLost = false
+    let isCadPageHidden = document.hidden
+    let contextLostGraceTimer: number | null = null
+
+    const clearContextLostGraceTimer = (): void => {
+      if (contextLostGraceTimer !== null) {
+        window.clearTimeout(contextLostGraceTimer)
+        contextLostGraceTimer = null
+      }
+    }
+
+    const requestCadRender = (): void => {
+      if (isCadContextLost || isCadPageHidden || this.isReleasingContext) {
         return
       }
-      const contextError = createCadError(
-        'WEBGL_CONTEXT_LOST',
-        {},
-        new Error('O navegador disparou webglcontextlost no canvas do visualizador CAD.')
-      )
-      this.emitError(contextError)
+      try {
+        view.isDirty = true
+        const internalRenderer = view.renderer?.internalRenderer
+        if (internalRenderer && view.internalScene && view.internalCamera) {
+          internalRenderer.render(view.internalScene, view.internalCamera)
+        }
+      } catch {
+        // Ignora erro transitório se a cena ainda não estiver montada
+      }
+    }
+
+    const handleWebglContextLost = (event: Event): void => {
+      event.preventDefault()
+      isCadContextLost = true
+      clearContextLostGraceTimer()
+      if (this.pixelRatioRestoreTimer !== null) {
+        window.clearTimeout(this.pixelRatioRestoreTimer)
+        this.pixelRatioRestoreTimer = null
+      }
+      if (this.lodUpdateTimer !== null) {
+        window.clearTimeout(this.lodUpdateTimer)
+        this.lodUpdateTimer = null
+      }
+      // Ignora avisos enquanto a aba está suspensa/oculta (ex.: tela bloqueada no tablet)
+      if (this.isReleasingContext || document.hidden || this.container.offsetParent === null) {
+        return
+      }
+      clearContextLostGraceTimer()
+      // Só exibe erro se o contexto não for restaurado pelo navegador após 4s com a aba visível
+      contextLostGraceTimer = window.setTimeout(() => {
+        contextLostGraceTimer = null
+        if (isCadContextLost && !document.hidden && !this.isReleasingContext) {
+          this.emitError(
+            createCadError(
+              'WEBGL_CONTEXT_LOST',
+              {},
+              new Error('Contexto WebGL perdido e não restaurado automaticamente.')
+            )
+          )
+        }
+      }, 4000)
     }
 
     const handleWebglContextRestored = (): void => {
+      isCadContextLost = false
+      clearContextLostGraceTimer()
       if (this.isReleasingContext || this.isReloadingCanvas) {
         return
       }
-      // Re-hidrata o renderer WebGL e reaplica o desenho atual (buffers GPU são descartados na perda de contexto)
-      void this.reloadCanvas().catch((err) => {
-        console.error('[AC CAD Viewer] Falha ao re-hidratar cena após webglcontextrestored:', err)
-      })
+      // Apenas redesenha a cena já existente em memória, sem abrir o loader nem reprocessar o arquivo
+      applyAdaptivePixelRatio(false)
+      requestCadRender()
+    }
+
+    const handleVisibilityChange = (): void => {
+      isCadPageHidden = document.hidden
+      if (isCadPageHidden) {
+        clearContextLostGraceTimer()
+      if (this.pixelRatioRestoreTimer !== null) {
+          window.clearTimeout(this.pixelRatioRestoreTimer)
+          this.pixelRatioRestoreTimer = null
+        }
+        if (this.lodUpdateTimer !== null) {
+          window.clearTimeout(this.lodUpdateTimer)
+          this.lodUpdateTimer = null
+        }
+        return
+      }
+      // Ao voltar do segundo plano, apenas retoma a renderização sem recarregar o arquivo
+      if (!isCadContextLost && this.hasOpenDocument) {
+        applyAdaptivePixelRatio(false)
+        requestCadRender()
+      }
     }
 
     view.events.mouseMove.addEventListener(handleMouseMove)
@@ -1556,11 +1810,22 @@ export class ViewerEngine {
     canvas.addEventListener('pointerup', handleCanvasPointerUpGlobal)
     canvas.addEventListener('pointerdown', handlePanPointerDown)
     canvas.addEventListener('pointerup', handlePanPointerUp)
-    canvas.addEventListener('webglcontextlost', handleWebglContextLost)
-    canvas.addEventListener('webglcontextrestored', handleWebglContextRestored)
+    canvas.addEventListener('wheel', handleCanvasWheelPerf, { passive: true })
+    canvas.addEventListener('webglcontextlost', handleWebglContextLost, false)
+    canvas.addEventListener('webglcontextrestored', handleWebglContextRestored, false)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     this.container.addEventListener('pointerleave', handlePointerLeave)
 
     this.detachViewBindings = () => {
+      clearContextLostGraceTimer()
+      if (this.pixelRatioRestoreTimer !== null) {
+        window.clearTimeout(this.pixelRatioRestoreTimer)
+        this.pixelRatioRestoreTimer = null
+      }
+      if (this.lodUpdateTimer !== null) {
+        window.clearTimeout(this.lodUpdateTimer)
+        this.lodUpdateTimer = null
+      }
       view.events.mouseMove.removeEventListener(handleMouseMove)
       view.events.viewChanged.removeEventListener(handleViewChanged)
       view.events.viewResize.removeEventListener(handleViewResize)
@@ -1574,8 +1839,10 @@ export class ViewerEngine {
       canvas.removeEventListener('pointerup', handleCanvasPointerUpGlobal)
       canvas.removeEventListener('pointerdown', handlePanPointerDown)
       canvas.removeEventListener('pointerup', handlePanPointerUp)
+      canvas.removeEventListener('wheel', handleCanvasWheelPerf)
       canvas.removeEventListener('webglcontextlost', handleWebglContextLost)
       canvas.removeEventListener('webglcontextrestored', handleWebglContextRestored)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
       this.container.removeEventListener('pointerleave', handlePointerLeave)
     }
   }
@@ -1802,6 +2069,10 @@ export class ViewerEngine {
       )
     }
 
+    this.currentFileSizeBytes = file.size
+    // Yield periódico para a UI pintar a barra de progresso antes do parsing/conversão pesada
+    await yieldToUi()
+
     // Uma única cópia para o worker (que pode transferir/desanexar o buffer);
     // rawBuffer fica como único backup reutilizado em lastValidDrawing após sucesso.
     const contentForWorker = rawBuffer.slice(0)
@@ -1984,6 +2255,9 @@ export class ViewerEngine {
       this.detachViewBindings = null
 
       const instance = this.manager ?? strayInstance
+      if (instance?.curView) {
+        disposeInternalThreeScene(instance.curView.internalScene)
+      }
       this.manager = null
       this.initPromise = null
       delete this.container.dataset.cadEngine
@@ -2053,6 +2327,9 @@ export class ViewerEngine {
     this.contextRestoredListeners.clear()
 
     const instance = this.manager
+    if (instance?.curView) {
+      disposeInternalThreeScene(instance.curView.internalScene)
+    }
     this.manager = null
     this.initPromise = null
     delete this.container.dataset.cadEngine

@@ -319,17 +319,27 @@ export async function fetchDocumentWithRevisions(
 
 const inFlightDownloads = new Map<string, Promise<File>>()
 
+export interface DownloadRevisionOptions {
+  timeoutMs?: number
+  onProgress?: (loadedBytes: number, totalBytes: number | null) => void
+}
+
 export async function downloadRevisionAsFile(
   revisionId: string,
-  fallbackFileName: string
+  fallbackFileName: string,
+  options: DownloadRevisionOptions = {}
 ): Promise<File> {
   const key = `file:${revisionId}`
   const existing = inFlightDownloads.get(key)
-  if (existing) return existing
+  if (existing && !options.onProgress) return existing
 
   const task = (async () => {
     const { blob, response } = await apiRequestBlob(
-      `/api/revisions/${encodeURIComponent(revisionId)}/file?mode=view`
+      `/api/revisions/${encodeURIComponent(revisionId)}/file?mode=view`,
+      {
+        timeoutMs: options.timeoutMs ?? 30_000,
+        onProgress: options.onProgress
+      }
     )
     const disposition = response.headers.get('content-disposition') ?? ''
     const match = disposition.match(/filename="([^"]+)"/i)
@@ -338,10 +348,14 @@ export async function downloadRevisionAsFile(
       type: blob.type || 'application/octet-stream'
     })
   })().finally(() => {
-    inFlightDownloads.delete(key)
+    if (inFlightDownloads.get(key) === task) {
+      inFlightDownloads.delete(key)
+    }
   })
 
-  inFlightDownloads.set(key, task)
+  if (!existing) {
+    inFlightDownloads.set(key, task)
+  }
   return task
 }
 

@@ -22,6 +22,7 @@ import { createStatusbar, type StatusbarElements } from './statusbar'
 import { createTopbar } from './topbar'
 import { createViewport } from './viewport'
 import { isViewerRoute, openRevisionInViewerTab } from '../viewerLauncher'
+import { clearViewerResumeSnapshot } from '../state/viewerResumeState'
 
 export interface AppShellOptions {
   onFileSelected?: (file: File) => void
@@ -553,6 +554,7 @@ export function createAppShell(
   }
 
   backToProjectsBtn.addEventListener('click', () => {
+    clearViewerResumeSnapshot()
     if (window.location.pathname.startsWith('/viewer')) {
       window.location.assign('/')
       return
@@ -605,8 +607,10 @@ export function createAppShell(
         })
         return
       }
-      const isIfc = context.fileName.toLowerCase().endsWith('.ifc')
-      if (!isIfc) {
+      const lowerCtx = context.fileName.toLowerCase()
+      const isBim3d =
+        lowerCtx.endsWith('.ifc') || lowerCtx.endsWith('.glb') || lowerCtx.endsWith('.gltf')
+      if (!isBim3d) {
         setAppView('viewer')
       }
       await options.onOpenServerRevision?.(context)
@@ -629,11 +633,20 @@ export function createAppShell(
       showLoginScreen()
     },
     onStatusMessage: options.onPlatformStatusMessage,
-    showBusy: (title, detail) => {
-      viewport.busyOverlay.show(
-        { name: title, sizeBytes: 0 },
-        { stage: 'read-file', message: detail ?? title, percentage: null }
-      )
+    showBusy: (title, detail, meta) => {
+      const progress = {
+        stage: meta?.stage ?? 'read-file',
+        message: detail ?? title,
+        percentage: meta?.percentage ?? null
+      }
+      if (viewport.busyOverlay.isVisible()) {
+        viewport.busyOverlay.update(progress)
+      } else {
+        viewport.busyOverlay.show(
+          { name: title, sizeBytes: meta?.sizeBytes ?? 0 },
+          progress
+        )
+      }
     },
     hideBusy: () => {
       viewport.busyOverlay.hide()

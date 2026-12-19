@@ -29,6 +29,11 @@ import {
   shouldUseHighPerformanceMode,
   subscribePerformanceSettings
 } from './state/performanceSettings'
+import {
+  clearViewerResumeSnapshot,
+  readViewerResumeSnapshot,
+  saveViewerResumeSnapshot
+} from './state/viewerResumeState'
 import { ViewerEngine } from './cad/viewerEngine'
 import {
   classifyPdfError,
@@ -287,15 +292,29 @@ function bootstrap(): void {
         void engine.releaseWebglContext()
       }
       const useHighPerf = shouldUseHighPerformanceMode(file.size)
-      await shellRef.openIfcFileInBim(file, revisionContext)
-      store.setState({
-        activeRevision: revisionContext,
-        status: 'ready',
-        notice: null,
-        statusMessage: useHighPerf
-          ? `Modelo 3D "${file.name}" aberto em Modo Alto Desempenho (LOD).`
-          : `Modelo 3D "${file.name}" aberto no visualizador BIM/3D.`
-      })
+      try {
+        await shellRef.openIfcFileInBim(file, revisionContext)
+        store.setState({
+          activeRevision: revisionContext,
+          status: 'ready',
+          notice: null,
+          statusMessage: useHighPerf
+            ? `Modelo 3D "${file.name}" aberto em Modo Alto Desempenho (LOD).`
+            : `Modelo 3D "${file.name}" aberto no visualizador BIM/3D.`
+        })
+      } catch (err) {
+        const msg = formatErrorMessage(err)
+        shellRef.busyOverlay.hide()
+        store.setState({
+          status: 'error',
+          statusMessage: `Erro ao abrir modelo 3D "${file.name}": ${msg}`,
+          notice: {
+            kind: 'error',
+            title: 'Falha ao carregar modelo 3D / BIM',
+            message: msg
+          }
+        })
+      }
       return
     }
 
@@ -732,7 +751,23 @@ function bootstrap(): void {
     let fetchMs = 0
     try {
       const fetchStart = performance.now()
-      downloadedFile = await downloadRevisionAsFile(context.revisionId, context.fileName)
+      downloadedFile = await downloadRevisionAsFile(context.revisionId, context.fileName, {
+        timeoutMs: 30_000,
+        onProgress: (loadedBytes, totalBytes) => {
+          const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1)
+          const pct =
+            totalBytes && totalBytes > 0
+              ? Math.min(95, Math.max(12, Math.round(10 + (loadedBytes / totalBytes) * 85)))
+              : null
+          shellRef?.busyOverlay.update({
+            stage: 'read-file',
+            message: totalBytes
+              ? `Baixando ${context.documentCode} ${context.revLabel} (${loadedMb} / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB)...`
+              : `Baixando ${context.documentCode} ${context.revLabel} (${loadedMb} MB)...`,
+            percentage: pct
+          })
+        }
+      })
       fetchMs = performance.now() - fetchStart
       // Não fixa referência extra do File em memória (ETag/304 + lastValidDrawing cobrem recarga)
       lastOpenedSource = { kind: 'revision', context }
@@ -762,19 +797,40 @@ function bootstrap(): void {
     if (downloadedFile) {
       const fileToLoad = downloadedFile
       downloadedFile = null
-      if (fileToLoad.name.toLowerCase().endsWith('.ifc')) {
-        await shellRef.openIfcFileInBim(fileToLoad, context)
-        store.setState({
-          activeRevision: context,
-          statusMessage: `Modelo IFC ${context.documentCode} ${context.revLabel} aberto no visualizador BIM/IFC.`
-        })
-        shellRef.platformPanel.setActiveRevisionId(context.revisionId)
-        logDevPerfMetrics('Viewer openServerRevision (IFC)', {
-          file: fileToLoad.name,
-          sizeKb: Math.round(fileToLoad.size / 1024),
-          fetchMs,
-          totalMs: performance.now() - revStart
-        })
+      const lowerLoaded = fileToLoad.name.toLowerCase()
+      if (
+        lowerLoaded.endsWith('.ifc') ||
+        lowerLoaded.endsWith('.glb') ||
+        lowerLoaded.endsWith('.gltf')
+      ) {
+        try {
+          await shellRef.openIfcFileInBim(fileToLoad, context)
+          store.setState({
+            activeRevision: context,
+            status: 'ready',
+            notice: null,
+            statusMessage: `Modelo 3D ${context.documentCode} ${context.revLabel} aberto no visualizador BIM/3D.`
+          })
+          shellRef.platformPanel.setActiveRevisionId(context.revisionId)
+          logDevPerfMetrics('Viewer openServerRevision (BIM 3D)', {
+            file: fileToLoad.name,
+            sizeKb: Math.round(fileToLoad.size / 1024),
+            fetchMs,
+            totalMs: performance.now() - revStart
+          })
+        } catch (err) {
+          const msg = formatErrorMessage(err)
+          shellRef.busyOverlay.hide()
+          store.setState({
+            status: 'error',
+            statusMessage: `Erro ao abrir modelo 3D ${context.revLabel}: ${msg}`,
+            notice: {
+              kind: 'error',
+              title: 'Falha ao carregar modelo BIM 3D',
+              message: msg
+            }
+          })
+        }
         return
       }
       await loadCadFile(fileToLoad, context)
@@ -1264,6 +1320,7 @@ function bootstrap(): void {
   }
 
   const unsubscribeUnauthorized = onApiUnauthorized(() => {
+    clearViewerResumeSnapshot()
     saveReturnUrl()
     setAuthToken(null)
     setPermissionSession(null)
@@ -1297,7 +1354,12 @@ function bootstrap(): void {
       if (isViewerRoute()) {
         await handleViewerRouteBootstrap()
       } else {
-        shell.setAppView('projects')
+        const resumeSnap = readViewerResumeSnapshot()
+        if (resumeSnap?.revisionContext) {
+          await openServerRevision(resumeSnap.revisionContext)
+        } else {
+          shell.setAppView('projects')
+        }
       }
     } catch {
       saveReturnUrl()
@@ -1306,6 +1368,28 @@ function bootstrap(): void {
       shell.showLoginScreen()
     }
   })()
+
+  const handlePersistCadOnSuspend = (): void => {
+    if (!shellRef) return
+    const currentView = shellRef.getAppView()
+    const activeRev = store.getState().activeRevision
+    if (currentView === 'viewer' && activeRev) {
+      saveViewerResumeSnapshot({
+        kind: 'cad',
+        revisionContext: activeRev,
+        obraId: activeRev.obraId,
+        fileName: activeRev.fileName,
+        camera: null
+      })
+    }
+  }
+  const handleVisibilityPersist = (): void => {
+    if (document.hidden) {
+      handlePersistCadOnSuspend()
+    }
+  }
+  document.addEventListener('visibilitychange', handleVisibilityPersist)
+  window.addEventListener('pagehide', handlePersistCadOnSuspend)
 
   const unsubscribeScale = engine.onMeasurementScaleChange((scale) => {
     shell.coordHud.setScale(scale)

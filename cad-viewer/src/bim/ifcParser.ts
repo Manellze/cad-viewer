@@ -53,13 +53,105 @@ export interface ParsedIfcModel {
   usedFallbackBoxes: boolean
 }
 
-let webIfcPromise: Promise<WebIfcModule> | null = null
+export interface ParseIfcProgress {
+  stage: 'init-wasm' | 'read-file' | 'parse-convert'
+  percentage: number
+  message: string
+}
 
-export async function loadWebIfcLazy(): Promise<WebIfcModule> {
-  if (!webIfcPromise) {
-    webIfcPromise = import('web-ifc')
+export interface ParseIfcOptions {
+  timeoutMs?: number
+  onProgress?: (progress: ParseIfcProgress) => void
+}
+
+const DEFAULT_WASM_DIR = '/wasm/'
+const DEFAULT_WASM_URL = '/wasm/web-ifc.wasm'
+const DEFAULT_STAGE_TIMEOUT_MS = 30_000
+
+let webIfcPromise: Promise<WebIfcModule> | null = null
+let resolvedWasmUrlPromise: Promise<string> | null = null
+
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0)
+  })
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  let timerId: number | null = null
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timerId = window.setTimeout(() => {
+      reject(new Error(timeoutMessage))
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeoutPromise])
+  } finally {
+    if (timerId !== null) {
+      window.clearTimeout(timerId)
+    }
   }
-  return webIfcPromise
+}
+
+/**
+ * Resolve e valida o caminho absoluto do binário `web-ifc.wasm` (`/wasm/web-ifc.wasm`),
+ * verificando se o servidor responde HTTP 200 e não devolve HTML do fallback SPA.
+ */
+async function resolveVerifiedWasmUrl(timeoutMs: number): Promise<{ dir: string; url: string }> {
+  if (!resolvedWasmUrlPromise) {
+    resolvedWasmUrlPromise = (async () => {
+      const candidates = [DEFAULT_WASM_URL, webIfcWasmUrl]
+      let lastReason = ''
+      for (const candidate of candidates) {
+        try {
+          const controller = new AbortController()
+          const tid = window.setTimeout(() => controller.abort(), Math.min(timeoutMs, 10_000))
+          const resp = await fetch(candidate, { method: 'HEAD', signal: controller.signal })
+          window.clearTimeout(tid)
+          const contentType = (resp.headers.get('content-type') || '').toLowerCase()
+          if (resp.ok && !contentType.includes('text/html')) {
+            return candidate
+          }
+          lastReason = `${candidate} retornou HTTP ${resp.status} (${contentType || 'sem Content-Type'})`
+        } catch (err) {
+          lastReason = `${candidate}: ${err instanceof Error ? err.message : String(err)}`
+        }
+      }
+      // Limpa cache em caso de falha transitória de rede para permitir nova tentativa
+      resolvedWasmUrlPromise = null
+      throw new Error(
+        `Não foi possível acessar o módulo WebAssembly do visualizador BIM (web-ifc.wasm). Detalhe: ${lastReason}`
+      )
+    })()
+  }
+
+  const url = await withTimeout(
+    resolvedWasmUrlPromise,
+    timeoutMs,
+    `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido ao verificar o binário web-ifc.wasm.`
+  )
+  const dir = url.startsWith(DEFAULT_WASM_DIR)
+    ? DEFAULT_WASM_DIR
+    : url.slice(0, url.lastIndexOf('/') + 1) || DEFAULT_WASM_DIR
+  return { dir, url }
+}
+
+export async function loadWebIfcLazy(timeoutMs = DEFAULT_STAGE_TIMEOUT_MS): Promise<WebIfcModule> {
+  if (!webIfcPromise) {
+    webIfcPromise = import('web-ifc').catch((err) => {
+      webIfcPromise = null
+      throw err
+    })
+  }
+  return withTimeout(
+    webIfcPromise,
+    timeoutMs,
+    `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido ao carregar a biblioteca web-ifc.`
+  )
 }
 
 const BUILDING_ELEMENT_CLASSES = new Set([
@@ -141,12 +233,15 @@ interface StepParsedMetadata {
 }
 
 /**
- * Parser STEP leve para extrair nomes, pavimentos (`IfcBuildingStorey`) e
- * quantitativos (`IfcElementQuantity` / `IfcQuantityArea`, `Volume`, `Length`)
- * diretamente do texto IFC, de forma rápida e resiliente.
+ * Parser STEP leve em lotes assíncronos para extrair nomes, pavimentos (`IfcBuildingStorey`)
+ * e quantitativos (`IfcElementQuantity` / `IfcQuantityArea`, `Volume`, `Length`) sem
+ * congelar a barra de progresso em tablets/celulares.
  */
-function parseStepMetadata(text: string): StepParsedMetadata {
-  const schemaMatch = text.match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i)
+async function parseStepMetadataAsync(
+  text: string,
+  onProgress?: (pctRatio: number) => void
+): Promise<StepParsedMetadata> {
+  const schemaMatch = text.slice(0, 4096).match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/i)
   const schema = schemaMatch?.[1] ?? 'IFC'
 
   const storeyNameById = new Map<number, string>()
@@ -160,7 +255,10 @@ function parseStepMetadata(text: string): StepParsedMetadata {
   const rawElements = new Map<number, { ifcClass: string; name: string }>()
 
   const entityRe = /#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([\s\S]*?)\)\s*;/gi
+  const totalChars = Math.max(1, text.length)
   let match: RegExpExecArray | null = entityRe.exec(text)
+  let opsSinceYield = 0
+  let lastYieldAt = performance.now()
 
   while (match) {
     const id = Number.parseInt(match[1], 10)
@@ -223,8 +321,18 @@ function parseStepMetadata(text: string): StepParsedMetadata {
       rawElements.set(id, { ifcClass: cls, name: rawName })
     }
 
+    opsSinceYield += 1
+    if (opsSinceYield >= 800 && performance.now() - lastYieldAt >= 18) {
+      opsSinceYield = 0
+      onProgress?.(Math.min(1, entityRe.lastIndex / totalChars))
+      await yieldToUi()
+      lastYieldAt = performance.now()
+    }
+
     match = entityRe.exec(text)
   }
+
+  onProgress?.(1)
 
   const elements = new Map<number, IfcElementInfo>()
   for (const [id, info] of rawElements.entries()) {
@@ -420,33 +528,95 @@ export function groupIfcQuantities(elements: IfcElementInfo[]): IfcQuantityGroup
 
 /**
  * Abre um arquivo `.ifc`, valida cabeçalho STEP, extrai geometria 3D via `web-ifc`
- * (carregado sob demanda) e consolida quantitativos por classe IFC e pavimento.
+ * (carregado sob demanda com caminho absoluto `/wasm/` e timeout de 30s) e consolida
+ * quantitativos por classe IFC e pavimento sem travar tablets/celulares.
  */
-export async function parseIfcFile(file: File): Promise<ParsedIfcModel> {
-  const buffer = await file.arrayBuffer()
+export async function parseIfcFile(
+  file: File,
+  options: ParseIfcOptions = {}
+): Promise<ParsedIfcModel> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_STAGE_TIMEOUT_MS
+  const report = (
+    stage: ParseIfcProgress['stage'],
+    percentage: number,
+    message: string
+  ): void => {
+    options.onProgress?.({ stage, percentage, message })
+  }
+
+  report('read-file', 14, `Lendo arquivo "${file.name}"...`)
+  const buffer = await withTimeout(
+    file.arrayBuffer(),
+    timeoutMs,
+    `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido ao ler "${file.name}" na memória do dispositivo.`
+  )
   if (buffer.byteLength === 0) {
     throw new Error(`O arquivo IFC "${file.name}" está vazio.`)
   }
 
   const bytes = new Uint8Array(buffer)
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-  if (!text.includes('ISO-10303-21') || !text.includes('DATA;')) {
+  // Valida rapidamente os primeiros 8 KB antes de decodificar o texto completo
+  const headerSlice = new TextDecoder('utf-8', { fatal: false }).decode(
+    bytes.subarray(0, Math.min(bytes.byteLength, 8192))
+  )
+  if (!headerSlice.includes('ISO-10303-21')) {
     throw new Error(
-      `O arquivo "${file.name}" não possui um cabeçalho IFC STEP válido (ISO-10303-21). Verifique se o arquivo não está corrompido.`
+      `O arquivo "${file.name}" não possui um cabeçalho IFC STEP válido (ISO-10303-21). Verifique se o arquivo não está corrompido ou em formato incompatível.`
     )
   }
 
-  const stepMeta = parseStepMetadata(text)
+  report('parse-convert', 20, 'Lendo estrutura de pavimentos e quantitativos IFC...')
+  await yieldToUi()
+
+  let text: string | null = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+  if (!text.includes('DATA;')) {
+    text = null
+    throw new Error(
+      `O arquivo "${file.name}" não contém seção DATA; válida de modelo IFC.`
+    )
+  }
+
+  const stepMeta = await parseStepMetadataAsync(text, (ratio) => {
+    const pct = Math.round(20 + ratio * 18)
+    report('parse-convert', pct, `Analisando entidades IFC (${Math.round(ratio * 100)}%)...`)
+  })
+  // Libera string UTF-16 grande da RAM antes de inicializar o heap WebAssembly no tablet
+  text = null
+  await yieldToUi()
+
   const meshes: IfcMeshGeometryData[] = []
+  let wasmFailureReason: string | null = null
 
   try {
-    const webIfc = await loadWebIfcLazy()
+    report('init-wasm', 42, 'Inicializando motor WebAssembly (web-ifc)...')
+    const [webIfc, wasmLoc] = await Promise.all([
+      loadWebIfcLazy(timeoutMs),
+      resolveVerifiedWasmUrl(timeoutMs)
+    ])
+
     const ifcApi = new webIfc.IfcAPI()
-    await ifcApi.Init((fileName: string) => (fileName.endsWith('.wasm') ? webIfcWasmUrl : fileName))
+    // Aponta explicitamente para caminho absoluto acessível em produção (/wasm/)
+    ifcApi.SetWasmPath(wasmLoc.dir, true)
+    await withTimeout(
+      ifcApi.Init((fileName: string) =>
+        fileName.endsWith('.wasm') ? wasmLoc.url : `${wasmLoc.dir}${fileName}`
+      ),
+      timeoutMs,
+      `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido ao inicializar o motor WASM (web-ifc.wasm).`
+    )
+
+    report('parse-convert', 54, 'Extraindo geometria 3D do modelo IFC...')
+    await yieldToUi()
 
     const modelID = ifcApi.OpenModel(bytes, { COORDINATE_TO_ORIGIN: true })
     try {
+      const parseStartedAt = performance.now()
       ifcApi.StreamAllMeshes(modelID, (flatMesh) => {
+        if (performance.now() - parseStartedAt > timeoutMs) {
+          throw new Error(
+            `Tempo limite (${Math.round(timeoutMs / 1000)}s) excedido durante a extração de malhas 3D do modelo.`
+          )
+        }
         const placedGeometries = flatMesh.geometries
         const size = placedGeometries.size()
         for (let i = 0; i < size; i += 1) {
@@ -481,14 +651,25 @@ export async function parseIfcFile(file: File): Promise<ParsedIfcModel> {
         }
       })
     } finally {
-      ifcApi.CloseModel(modelID)
+      try {
+        ifcApi.CloseModel(modelID)
+      } catch {
+        // Ignora erro ao encerrar modelo caso tenha ocorrido OOM no WASM
+      }
     }
+    report('parse-convert', 72, `Geometria extraída (${meshes.length} malhas). Preparando cena 3D...`)
+    await yieldToUi()
   } catch (err) {
-    console.warn('[IFCParser] Aviso ao extrair geometria via web-ifc WASM:', err)
-    if (stepMeta.elements.size === 0) {
-      throw new Error(
-        `Falha ao interpretar geometria e entidades do arquivo IFC "${file.name}".`
-      )
+    const rawMsg = err instanceof Error ? err.message : String(err)
+    const isOom =
+      err instanceof RangeError ||
+      /out of memory|memory access out of bounds|cannot enlarge memory|allocation failed/i.test(rawMsg)
+    wasmFailureReason = isOom
+      ? `Memória insuficiente no dispositivo para processar a geometria 3D de "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB). Tente em um desktop ou com um modelo mais leve.`
+      : rawMsg
+    console.error('[IFCParser] Falha ao extrair geometria via web-ifc WASM:', err)
+    if (stepMeta.elements.size === 0 || isOom || /tempo limite|wasm|webassembly/i.test(rawMsg)) {
+      throw new Error(wasmFailureReason)
     }
   }
 

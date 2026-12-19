@@ -23,11 +23,17 @@ import {
   shouldUseHighPerformanceMode
 } from '../state/performanceSettings'
 import {
+  clearViewerResumeSnapshot,
+  readViewerResumeSnapshot,
+  saveViewerResumeSnapshot
+} from '../state/viewerResumeState'
+import {
   createBimViewer,
   encodeBimCameraSnapshot,
   parseBimCameraSnapshot,
   resolvePinPointFromSnapshot,
   type BimAnnotationPin,
+  type BimCameraPersistState,
   type BimElementEstimatedMetrics,
   type BimEyeHeightPreset,
   type BimMeasureMode,
@@ -64,7 +70,15 @@ import {
 
 export interface BimViewOptions {
   container: HTMLElement
-  showBusy: (title: string, detail?: string) => void
+  showBusy: (
+    title: string,
+    detail?: string,
+    meta?: {
+      stage?: 'init-wasm' | 'read-file' | 'parse-convert' | 'render' | 'complete'
+      percentage?: number | null
+      sizeBytes?: number
+    }
+  ) => void
   hideBusy: () => void
   onBackToProjects?: () => void
   onToggleFullscreen?: () => void
@@ -81,6 +95,7 @@ export interface BimViewController {
   }) => void
   loadIfcFile: (file: File, revisionContext?: ActiveRevisionContext | null) => Promise<void>
   applyCameraSnapshotFromLayerName: (layerName: string | null | undefined) => boolean
+  restoreCameraState: (state: BimCameraPersistState) => void
   setCanvasTheme: (theme: 'dark' | 'light') => void
   setPerformanceMode: (highPerformance: boolean) => void
   zoomToFit: () => void
@@ -612,6 +627,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
 
   const fileInput = root.querySelector<HTMLInputElement>('[data-role="ifc-file-input"]')!
   root.querySelector<HTMLButtonElement>('[data-action="bim-back-projects"]')?.addEventListener('click', () => {
+    clearViewerResumeSnapshot()
     options.onBackToProjects?.()
   })
   const fileMetaEl = root.querySelector<HTMLSpanElement>('[data-role="ifc-file-meta"]')!
@@ -777,7 +793,15 @@ export function createBimView(options: BimViewOptions): BimViewController {
   }
 
   const syncSheetBackdrop = (): void => {
-    bimSheetBackdropEl.hidden = !bimSheetOpen && activeToolSheet === 'none'
+    const hasBottomSheet = bimSheetOpen || activeToolSheet !== 'none'
+    const hasOverlayPanel = hasBottomSheet || matCardOpen || !annModalEl.hidden
+    bimSheetBackdropEl.hidden = !hasBottomSheet
+    root.classList.toggle('is-bim-sheet-open', hasOverlayPanel)
+    if (hasOverlayPanel) {
+      touchJoystickEl.classList.remove('is-active')
+      touchJoystickKnobEl.style.transform = 'translate3d(0, 0, 0)'
+      bimViewer?.setTouchWalkInput({ forward: 0, right: 0, vertical: 0 })
+    }
   }
 
   const setToolSheet = (mode: 'none' | 'views' | 'clip'): void => {
@@ -869,6 +893,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
     annModalEl.hidden = true
     annModalErrorEl.hidden = true
     annModalErrorEl.textContent = ''
+    syncSheetBackdrop()
   }
 
   const renderModalMentionChips = (): void => {
@@ -945,6 +970,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
       : 'Fixar Pino 3D (Local)'
 
     annModalEl.hidden = false
+    syncSheetBackdrop()
     window.requestAnimationFrame(() => {
       annModalTextEl.focus()
       annModalTextEl.setSelectionRange(annModalTextEl.value.length, annModalTextEl.value.length)
@@ -1353,6 +1379,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
     matCardEl.querySelector('[data-action="mat-collapse"]')?.addEventListener('click', () => {
       matCardOpen = false
       renderMaterialCard()
+      syncSheetBackdrop()
     })
 
     matCardEl.querySelector<HTMLSelectElement>('[data-role="mat-service-select"]')?.addEventListener('change', (e) => {
@@ -1540,8 +1567,12 @@ export function createBimView(options: BimViewOptions): BimViewController {
     if (matCardOpen) {
       closeFsPopovers()
       closePinPopover()
+      if (bimSheetOpen || activeToolSheet !== 'none') {
+        closeAllBimSheets()
+      }
     }
     renderMaterialCard()
+    syncSheetBackdrop()
   })
 
   function renderMeasureHud(state: BimMeasureState): void {
@@ -1640,6 +1671,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
     },
     onAnnotateHereShortcut: () => {
       openFloatingAnnotationModal()
+    },
+    onSuspendSaveState: (cameraState) => {
+      if (!model) return
+      saveViewerResumeSnapshot({
+        kind: 'bim',
+        revisionContext: activeRevision,
+        obraId: activeRevision?.obraId ?? activeObraId,
+        fileName: model.fileName,
+        camera: cameraState
+      })
     },
     onMeasureChange: (state) => {
       renderMeasureHud(state)
@@ -2488,15 +2529,31 @@ export function createBimView(options: BimViewOptions): BimViewController {
     obraMembers = []
     annotationDraftPrefill = ''
     pendingCameraSnapshot = null
+    const stageTimeoutMs = 30_000
+    const withStageTimeout = async <T>(p: Promise<T>, label: string): Promise<T> => {
+      let tid: number | null = null
+      const tp = new Promise<never>((_res, rej) => {
+        tid = window.setTimeout(() => rej(new Error(label)), stageTimeoutMs)
+      })
+      try {
+        return await Promise.race([p, tp])
+      } finally {
+        if (tid !== null) window.clearTimeout(tid)
+      }
+    }
+
     showBusy(
-      'Carregando modelo 3D / BIM',
-      shouldUseHighPerformanceMode(file.size)
-        ? `Modo Alto Desempenho (LOD) ativo — lendo "${file.name}"...`
-        : `Inicializando motor 3D e lendo "${file.name}"...`
+      file.name,
+      isTouchBimDevice()
+        ? `Modo leve (Tablet/Mobile) — preparando "${file.name}"...`
+        : shouldUseHighPerformanceMode(file.size)
+          ? `Modo Alto Desempenho (LOD) — preparando "${file.name}"...`
+          : `Inicializando motor 3D e lendo "${file.name}"...`,
+      { stage: 'init-wasm', percentage: 12, sizeBytes: file.size }
     )
     try {
       const perf = getPerformanceSettings()
-      const useHighPerf = shouldUseHighPerformanceMode(file.size)
+      const useHighPerf = shouldUseHighPerformanceMode(file.size) || isTouchBimDevice()
       if (perf.disposePreviousScene) {
         bimViewer.clearScene()
       }
@@ -2506,10 +2563,23 @@ export function createBimView(options: BimViewOptions): BimViewController {
       let parsed: ParsedIfcModel
 
       if (isGltf) {
-        const gltfResult = await bimViewer.loadGltfFile(file)
+        showBusy(file.name, `Carregando malhas 3D (${lowerName.endsWith('.glb') ? 'GLB' : 'GLTF'})...`, {
+          stage: 'parse-convert',
+          percentage: 45,
+          sizeBytes: file.size
+        })
+        const gltfResult = await withStageTimeout(
+          bimViewer.loadGltfFile(file),
+          `Tempo limite (30s) excedido ao carregar modelo 3D "${file.name}".`
+        )
         if (gltfResult.meshCount === 0) {
           throw new Error(`O arquivo "${file.name}" não contém malhas 3D visíveis.`)
         }
+        showBusy(file.name, 'Finalizando renderização 3D...', {
+          stage: 'render',
+          percentage: 92,
+          sizeBytes: file.size
+        })
         const gltfElements = gltfResult.elements.map((item) => ({
           expressID: item.expressID,
           ifcClass: lowerName.endsWith('.glb') ? 'GLB_MESH' : 'GLTF_MESH',
@@ -2546,12 +2616,37 @@ export function createBimView(options: BimViewOptions): BimViewController {
           usedFallbackBoxes: false
         }
       } else {
-        parsed = await parseIfcFile(file)
+        parsed = await parseIfcFile(file, {
+          timeoutMs: stageTimeoutMs,
+          onProgress: (prog) => {
+            showBusy(file.name, prog.message, {
+              stage: prog.stage,
+              percentage: prog.percentage,
+              sizeBytes: file.size
+            })
+          }
+        })
         const classByExpressId = new Map<number, string>()
         for (const el of parsed.elements) {
           classByExpressId.set(el.expressID, el.ifcClass)
         }
-        await bimViewer.loadMeshes(parsed.meshes, classByExpressId)
+        showBusy(file.name, `Montando cena WebGL (${parsed.meshes.length} malhas)...`, {
+          stage: 'render',
+          percentage: 76,
+          sizeBytes: file.size
+        })
+        await withStageTimeout(
+          bimViewer.loadMeshes(parsed.meshes, classByExpressId, (ratio) => {
+            showBusy(file.name, `Renderizando geometria 3D (${Math.round(ratio * 100)}%)...`, {
+              stage: 'render',
+              percentage: Math.round(76 + ratio * 22),
+              sizeBytes: file.size
+            })
+          }),
+          `Tempo limite (30s) excedido ao renderizar as malhas 3D de "${file.name}" na GPU.`
+        )
+        // Libera buffers crus após upload para a GPU (reduz pico de RAM em tablets)
+        parsed.meshes = []
       }
 
       model = parsed
@@ -2587,6 +2682,25 @@ export function createBimView(options: BimViewOptions): BimViewController {
       closeAllBimSheets()
       renderMaterialCard()
 
+      // Restaura automaticamente posição/ângulo da câmera caso o SO do tablet tenha recarregado a aba
+      const savedResume = readViewerResumeSnapshot()
+      const matchesSaved =
+        savedResume &&
+        savedResume.kind === 'bim' &&
+        savedResume.camera &&
+        ((revisionContext && savedResume.revisionContext?.revisionId === revisionContext.revisionId) ||
+          (!revisionContext && savedResume.fileName === parsed.fileName))
+      if (matchesSaved && savedResume?.camera) {
+        bimViewer.restoreFullCameraState(savedResume.camera)
+      }
+      saveViewerResumeSnapshot({
+        kind: 'bim',
+        revisionContext,
+        obraId: revisionContext?.obraId ?? activeObraId,
+        fileName: parsed.fileName,
+        camera: bimViewer.getFullCameraState()
+      })
+
       fileMetaEl.textContent = revisionContext
         ? `${revisionContext.documentCode} ${revisionContext.revLabel} · ${parsed.fileName} (${parsed.schema} · ${parsed.totalElements} elementos)`
         : `${parsed.fileName} (${parsed.schema} · ${parsed.totalElements} elementos)`
@@ -2607,12 +2721,16 @@ export function createBimView(options: BimViewOptions): BimViewController {
       }
       onStatusMessage?.(`Modelo IFC "${parsed.fileName}" carregado (${parsed.totalElements} elementos).`)
     } catch (err) {
-      console.error('[BimView] Falha ao abrir arquivo IFC:', err)
-      setError(
-        err instanceof Error
-          ? err.message
-          : `Não foi possível abrir o arquivo IFC "${file.name}".`
-      )
+      console.error('[BimView] Falha ao abrir arquivo 3D/BIM:', err)
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      const isOom =
+        err instanceof RangeError ||
+        /out of memory|memory access out of bounds|allocation failed/i.test(rawMsg)
+      const friendlyErr = isOom
+        ? `Memória insuficiente no dispositivo para abrir "${file.name}". Feche outras abas ou abra o modelo no desktop. (${rawMsg})`
+        : rawMsg || `Não foi possível abrir o arquivo 3D "${file.name}".`
+      setError(`Falha ao carregar "${file.name}": ${friendlyErr}`)
+      onStatusMessage?.(`Erro ao carregar 3D: ${friendlyErr}`)
     } finally {
       hideBusy()
     }
@@ -3204,6 +3322,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
         `Vista 3D do apontamento restaurada (X: ${snap.x.toFixed(2)}, Y: ${snap.y.toFixed(2)}, Z: ${snap.z.toFixed(2)}).`
       )
       return true
+    },
+    restoreCameraState: (state) => {
+      bimViewer.restoreFullCameraState(state)
     },
     setCanvasTheme: (theme) => {
       bimViewer.setCanvasTheme(theme)

@@ -13,6 +13,7 @@ import type { ActiveRevisionContext } from '../api/revisionsApi'
 import { can } from '../auth/permissions'
 import { createAdminView } from './adminView'
 import { createApprovalsQueueView } from './approvalsQueueView'
+import type { BimCameraPersistState } from '../bim/bimViewer'
 import { createBimView } from './bimView'
 import { createCompareView } from './compareView'
 import { createExecutiveBudgetView } from './executiveBudgetView'
@@ -52,7 +53,15 @@ export interface Phase2WorkspaceOptions {
   onExitFullscreen?: () => void
   onViewChanged?: (view: AppViewMode) => void
   onStatusMessage?: (message: string) => void
-  showBusy?: (title: string, detail?: string) => void
+  showBusy?: (
+    title: string,
+    detail?: string,
+    meta?: {
+      stage?: 'init-wasm' | 'read-file' | 'parse-convert' | 'render' | 'complete'
+      percentage?: number | null
+      sizeBytes?: number
+    }
+  ) => void
   hideBusy?: () => void
 }
 
@@ -62,6 +71,7 @@ export interface Phase2WorkspaceController {
   setAuthenticated: (authenticated: boolean) => void
   openIfcFileInBim: (file: File, revisionContext?: ActiveRevisionContext | null) => Promise<void>
   applyBimCameraSnapshot: (layerName: string | null | undefined) => boolean
+  restoreBimCameraState: (state: BimCameraPersistState) => void
   setBimTheme: (theme: 'dark' | 'light') => void
   setBimPerformanceMode: (highPerformance: boolean) => void
   zoomToFitBim: () => void
@@ -246,8 +256,8 @@ export function createPhase2Workspace(
   bimHost.hidden = true
   const bimView = createBimView({
     container: bimHost,
-    showBusy: (title, detail) => {
-      options.showBusy?.(title, detail)
+    showBusy: (title, detail, meta) => {
+      options.showBusy?.(title, detail, meta)
     },
     hideBusy: () => {
       options.hideBusy?.()
@@ -550,6 +560,7 @@ export function createPhase2Workspace(
       await bimView.loadIfcFile(file, revisionContext ?? null)
     },
     applyBimCameraSnapshot: (layerName) => bimView.applyCameraSnapshotFromLayerName(layerName),
+    restoreBimCameraState: (state) => bimView.restoreCameraState(state),
     setBimTheme: (theme: 'dark' | 'light') => {
       bimView.setCanvasTheme(theme)
     },
