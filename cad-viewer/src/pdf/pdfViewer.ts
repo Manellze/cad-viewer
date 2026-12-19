@@ -1,4 +1,3 @@
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
   createMeasurementScale,
   type MeasurementScaleStore,
@@ -46,16 +45,19 @@ export interface PdfViewerController {
 
 let pdfJsPromise: Promise<PdfJsModule> | null = null
 
+const PDF_WORKER_URL = '/pdf/pdf.worker.min.js'
+
 /**
  * Loads `pdfjs-dist` strictly on demand so the initial CAD bundle stays lean.
- * Configures `GlobalWorkerOptions.workerSrc` from Vite's local static `?url` import
- * so production deploys never depend on external CDNs or broken relative paths.
+ * Points `GlobalWorkerOptions.workerSrc` to the local `.js` copy in `public/pdf/`
+ * so Nginx/Apache always deliver `application/javascript` (never blocked by `nosniff`
+ * on `.mjs` MIME mismatches in Alpine containers).
  */
 export async function loadPdfJsLazy(): Promise<PdfJsModule> {
   if (!pdfJsPromise) {
     pdfJsPromise = import('pdfjs-dist')
       .then((mod) => {
-        mod.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+        mod.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL
         return mod
       })
       .catch((err) => {
