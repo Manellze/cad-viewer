@@ -251,7 +251,7 @@ export function parseNetworkMarkupsJson(rawText: string): BimNetworkMarkupItem[]
     const showCoverage = meta.supportsCoverage
       ? typeof rec.showCoverage === 'boolean'
         ? rec.showCoverage
-        : true
+        : false
       : false
 
     normalized.push({

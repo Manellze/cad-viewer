@@ -11,6 +11,7 @@
 
 import type * as ThreeTypes from 'three'
 import type { IfcMeshGeometryData } from './ifcParser'
+import { getPerformanceSettings } from '../state/performanceSettings'
 import {
   getNetworkEquipmentMeta,
   type BimNetworkMarkupItem
@@ -246,8 +247,8 @@ interface MeshEntry {
   expressID: number
   ifcClass: string
   mesh: ThreeTypes.Mesh
-  baseMaterial: ThreeTypes.MeshStandardMaterial
-  highlightMaterial: ThreeTypes.MeshStandardMaterial
+  baseMaterial: ThreeTypes.MeshLambertMaterial
+  highlightMaterial: ThreeTypes.MeshLambertMaterial
   origOpacity: number
   origTransparent: boolean
   origDepthWrite: boolean
@@ -296,7 +297,7 @@ function isStructuralOrWallClass(ifcClass: string): boolean {
 
 interface BatchedMeshEntry {
   mesh: ThreeTypes.Mesh
-  material: ThreeTypes.MeshStandardMaterial
+  material: ThreeTypes.MeshLambertMaterial
 }
 
 function disposeMaterialWithTextures(material: ThreeTypes.Material): void {
@@ -449,7 +450,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
   let meshEntries: MeshEntry[] = []
   let batchedEntries: BatchedMeshEntry[] = []
-  let sharedHighlightMaterial: ThreeTypes.MeshStandardMaterial | null = null
+  let sharedHighlightMaterial: ThreeTypes.MeshLambertMaterial | null = null
+  const sharedColorMaterials = new Map<string, ThreeTypes.MeshLambertMaterial>()
+  let lastHoverRaycastAt = 0
+  const POINTER_RAYCAST_THROTTLE_MS = 85
   let pinDisposables: Array<{
     texture: ThreeTypes.CanvasTexture
     spriteMat: ThreeTypes.SpriteMaterial
@@ -1343,7 +1347,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
 
     const overlay = ensureNetworkLabelsOverlay()
-    const unitSphereGeo = new threeMod.SphereGeometry(1, 16, 14)
+    const unitSphereGeo = new threeMod.SphereGeometry(1, 10, 8)
     const whiteRingMat = new threeMod.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -1387,29 +1391,31 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       networkMarkerVisuals.push({ id: item.id, coreMesh, ringMesh, isSelected })
       networkHitMeshes.push(coreMesh, ringMesh)
 
-      // Esfera translúcida + anel de cobertura Wi-Fi / AP (ex.: 8 m)
+      // Anel 2D ultra-leve no plano horizontal (24 segmentos) para alcance Wi-Fi / AP — zero overdraw de esfera 3D
       if (meta.supportsCoverage && item.showCoverage && item.coverageRadiusM > 0) {
-        const covGeo = new threeMod.SphereGeometry(item.coverageRadiusM, 28, 18)
-        const covMat = new threeMod.MeshBasicMaterial({
+        const ringSegs = 24
+        const innerR = Math.max(0.05, item.coverageRadiusM - 0.14)
+        const flatRingGeo = new threeMod.RingGeometry(innerR, item.coverageRadiusM, ringSegs)
+        const flatRingMat = new threeMod.MeshBasicMaterial({
           color: colorVal,
           transparent: true,
-          opacity: isSelected ? 0.16 : 0.085,
+          opacity: isSelected ? 0.34 : 0.18,
           depthWrite: false,
           side: threeMod.DoubleSide
         })
-        const covMesh = new threeMod.Mesh(covGeo, covMat)
-        covMesh.position.set(item.x, item.y, item.z)
-        covMesh.renderOrder = 22
-        networkMarkupsGroup.add(covMesh)
+        const flatRingMesh = new threeMod.Mesh(flatRingGeo, flatRingMat)
+        flatRingMesh.position.set(item.x, item.y + 0.02, item.z)
+        flatRingMesh.rotation.x = -Math.PI / 2
+        flatRingMesh.renderOrder = 22
+        networkMarkupsGroup.add(flatRingMesh)
 
-        const ringSegs = 48
         const ringPts: ThreeTypes.Vector3[] = []
         for (let s = 0; s < ringSegs; s += 1) {
           const ang = (s / ringSegs) * Math.PI * 2
           ringPts.push(
             new threeMod.Vector3(
               item.x + Math.cos(ang) * item.coverageRadiusM,
-              item.y,
+              item.y + 0.025,
               item.z + Math.sin(ang) * item.coverageRadiusM
             )
           )
@@ -1418,7 +1424,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const rangeMat = new threeMod.LineBasicMaterial({
           color: colorVal,
           transparent: true,
-          opacity: isSelected ? 0.72 : 0.38,
+          opacity: isSelected ? 0.85 : 0.52,
           depthWrite: false
         })
         const rangeLoop = new threeMod.LineLoop(rangeGeo, rangeMat)
@@ -1426,8 +1432,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         networkMarkupsGroup.add(rangeLoop)
 
         networkMarkupDisposables.push(() => {
-          covGeo.dispose()
-          covMat.dispose()
+          flatRingGeo.dispose()
+          flatRingMat.dispose()
           rangeGeo.dispose()
           rangeMat.dispose()
         })
@@ -2403,13 +2409,16 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000)
 
-    // Modo leve automático para Tablet / Mobile: reduz RAM/VRAM e evita travamento WebGL
+    // Desativa antialias pesado e sombras em tempo real por padrão (ativo apenas em perfil Alta Precisão no desktop)
+    const useQualityAntialias =
+      !isTouchDevice && getPerformanceSettings().renderProfile === 'quality'
     renderer = new THREE.WebGLRenderer({
-      antialias: !isTouchDevice,
-      powerPreference: isTouchDevice ? 'default' : 'high-performance',
+      antialias: useQualityAntialias,
+      powerPreference: 'default',
       preserveDrawingBuffer: false
     })
-    renderer.setPixelRatio(isTouchDevice ? 1 : Math.min(window.devicePixelRatio || 1, 2))
+    renderer.shadowMap.enabled = false
+    renderer.setPixelRatio(isTouchDevice ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
     renderer.setSize(width, height)
     renderer.localClippingEnabled = false
     renderer.domElement.className = 'bim-webgl-canvas'
@@ -2492,9 +2501,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       camera.aspect = w / h
       camera.updateProjectionMatrix()
       renderer.setSize(w, h)
-      applyMicroscopicDetailCulling()
-      updateMeasureScreenOverlays()
-      renderer.render(scene, camera)
+      requestRender()
     })
     resizeObserver.observe(container)
 
@@ -2562,11 +2569,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
     const dpr = window.devicePixelRatio || 1
     if (isInteracting) {
-      renderer.setPixelRatio(highPerformanceMode ? 0.85 : 1)
+      renderer.setPixelRatio(1)
     } else if (highPerformanceMode) {
       renderer.setPixelRatio(1)
     } else {
-      renderer.setPixelRatio(Math.min(dpr, 2))
+      renderer.setPixelRatio(Math.min(dpr, 1.5))
     }
   }
 
@@ -2868,6 +2875,11 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
     if (dragMode === 'none') {
       if (measureMode !== 'off' && renderer && e.target === renderer.domElement) {
+        const now = performance.now()
+        if (now - lastHoverRaycastAt < POINTER_RAYCAST_THROTTLE_MS) {
+          return
+        }
+        lastHoverRaycastAt = now
         const snapClose =
           measureMode === 'area' &&
           !measureAreaClosed &&
@@ -3171,18 +3183,36 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     updateCameraPosition()
   }
 
-  function getSharedHighlightMaterial(threeMod: ThreeModule): ThreeTypes.MeshStandardMaterial {
+  function getSharedHighlightMaterial(threeMod: ThreeModule): ThreeTypes.MeshLambertMaterial {
     if (!sharedHighlightMaterial) {
-      sharedHighlightMaterial = new threeMod.MeshStandardMaterial({
+      sharedHighlightMaterial = new threeMod.MeshLambertMaterial({
         color: new threeMod.Color('#38bdf8'),
         emissive: new threeMod.Color('#0284c7'),
         emissiveIntensity: 0.35,
-        roughness: 0.35,
-        metalness: 0.15,
         side: threeMod.DoubleSide
       })
     }
     return sharedHighlightMaterial
+  }
+
+  function getSharedElementMaterial(
+    threeMod: ThreeModule,
+    cacheKey: string,
+    r: number,
+    g: number,
+    b: number,
+    a: number
+  ): ThreeTypes.MeshLambertMaterial {
+    const existing = sharedColorMaterials.get(cacheKey)
+    if (existing) return existing
+    const mat = new threeMod.MeshLambertMaterial({
+      color: new threeMod.Color(r, g, b),
+      transparent: a < 0.99,
+      opacity: a,
+      side: threeMod.DoubleSide
+    })
+    sharedColorMaterials.set(cacheKey, mat)
+    return mat
   }
 
   function clearScene(): void {
@@ -3204,6 +3234,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       disposeMaterialWithTextures(sharedHighlightMaterial)
       sharedHighlightMaterial = null
     }
+    for (const mat of sharedColorMaterials.values()) {
+      disposeMaterialWithTextures(mat)
+    }
+    sharedColorMaterials.clear()
     clearPins()
     pendingPins = []
     networkPlacementActive = false
@@ -3324,8 +3358,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     // 1) Agrupa sub-geometrias por (expressID + cor) para reduzir draw calls mantendo seleção individual
     const byElementColor = new Map<string, IfcMeshGeometryData[]>()
-    // 2) No desktop, agrupa por cor para 1 draw call por cor; em tablet/mobile pula cópia dupla para economizar 50% de VRAM
-    const buildBatchedCopy = !isTouchDevice
+    let totalIndicesAll = 0
+    for (const item of meshes) {
+      totalIndicesAll += item.indices.length
+    }
+    const totalTriangles = Math.floor(totalIndicesAll / 3)
+    // 2) Constrói cópia mesclada por cor apenas no Desktop quando o volume de triângulos cabe com folga na VRAM
+    const buildBatchedCopy = !isTouchDevice && totalTriangles <= 400_000
     const byColor = new Map<string, IfcMeshGeometryData[]>()
 
     for (const item of meshes) {
@@ -3353,14 +3392,14 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const first = groupParts[0]
       const geometry = mergeIfcGeometryParts(THREE, groupParts)
       const [r, g, b, a] = first.color
-      const baseMaterial = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(r, g, b),
-        roughness: 0.62,
-        metalness: 0.08,
-        transparent: a < 0.99,
-        opacity: a,
-        side: THREE.DoubleSide
-      })
+      const ifcClass = classByExpressId?.get(first.expressID) ?? ''
+      const xrayBucket = isMepClass(ifcClass)
+        ? 'mep'
+        : isStructuralOrWallClass(ifcClass)
+          ? 'struct'
+          : 'other'
+      const matKey = `${colorKeyOf(first.color)}::${xrayBucket}`
+      const baseMaterial = getSharedElementMaterial(THREE, matKey, r, g, b, a)
 
       const mesh = new THREE.Mesh(geometry, baseMaterial)
       modelGroup.add(mesh)
@@ -3368,7 +3407,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       const origTransparent = a < 0.99
       meshEntries.push({
         expressID: first.expressID,
-        ifcClass: classByExpressId?.get(first.expressID) ?? '',
+        ifcClass,
         mesh,
         baseMaterial,
         highlightMaterial,
@@ -3384,14 +3423,14 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
 
       processedGroups += 1
-      if (processedGroups % 40 === 0 && performance.now() - lastYieldAt >= 18) {
+      if (processedGroups % 16 === 0 && performance.now() - lastYieldAt >= 14) {
         onProgress?.(Math.min(0.85, (processedGroups / totalGroups) * 0.85))
         await yieldToUiFrame()
         lastYieldAt = performance.now()
       }
     }
 
-    // Constrói camada mesclada por cor apenas no Desktop quando há muitos elementos (> 24)
+    // Constrói camada mesclada por cor apenas no Desktop quando há muitos elementos (> 24) e triângulos dentro do limite
     if (buildBatchedCopy && batchedGroup && meshEntries.length > 24) {
       let bIdx = 0
       const bTotal = Math.max(1, byColor.size)
@@ -3400,10 +3439,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const first = colorParts[0]
         const mergedGeo = mergeIfcGeometryParts(THREE, colorParts)
         const [r, g, b, a] = first.color
-        const batchMat = new THREE.MeshStandardMaterial({
+        const batchMat = new THREE.MeshLambertMaterial({
           color: new THREE.Color(r, g, b),
-          roughness: 0.62,
-          metalness: 0.08,
           transparent: a < 0.99,
           opacity: a,
           side: THREE.DoubleSide
@@ -3412,7 +3449,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         batchedGroup.add(batchMesh)
         batchedEntries.push({ mesh: batchMesh, material: batchMat })
         bIdx += 1
-        if (bIdx % 12 === 0 && performance.now() - lastYieldAt >= 18) {
+        if (bIdx % 6 === 0 && performance.now() - lastYieldAt >= 14) {
           onProgress?.(0.85 + (bIdx / bTotal) * 0.14)
           await yieldToUiFrame()
           lastYieldAt = performance.now()
@@ -3503,12 +3540,15 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
           ? srcMat.color.clone()
           : new THREE.Color('#cbd5e1')
 
-      const baseMaterial = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        roughness: 0.58,
-        metalness: 0.12,
-        side: THREE.DoubleSide
-      })
+      const cKey = `${Math.round(baseColor.r * 255)},${Math.round(baseColor.g * 255)},${Math.round(baseColor.b * 255)}`
+      const baseMaterial = getSharedElementMaterial(
+        THREE,
+        `gltf::${cKey}`,
+        baseColor.r,
+        baseColor.g,
+        baseColor.b,
+        1
+      )
 
       const mesh = new THREE.Mesh(geom, baseMaterial)
       const expressID = nextId
@@ -3534,13 +3574,12 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
 
       if (buildBatchedCopy) {
-        const cKey = `${Math.round(baseColor.r * 255)},${Math.round(baseColor.g * 255)},${Math.round(baseColor.b * 255)}`
         const list = gltfByColor.get(cKey)
         if (list) list.push({ geom, color: baseColor })
         else gltfByColor.set(cKey, [{ geom, color: baseColor }])
       }
 
-      if (i % 40 === 39 && performance.now() - lastYieldAt >= 18) {
+      if (i % 16 === 15 && performance.now() - lastYieldAt >= 14) {
         await yieldToUiFrame()
         lastYieldAt = performance.now()
       }
@@ -3588,15 +3627,17 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         if (parts.length === 0) continue
         const mergedGeo = mergeIfcGeometryParts(THREE, parts)
         const c = colorItems[0].color
-        const batchMat = new THREE.MeshStandardMaterial({
+        const batchMat = new THREE.MeshLambertMaterial({
           color: c.clone(),
-          roughness: 0.58,
-          metalness: 0.12,
           side: THREE.DoubleSide
         })
         const batchMesh = new THREE.Mesh(mergedGeo, batchMat)
         batchedGroup.add(batchMesh)
         batchedEntries.push({ mesh: batchMesh, material: batchMat })
+        if (performance.now() - lastYieldAt >= 14) {
+          await yieldToUiFrame()
+          lastYieldAt = performance.now()
+        }
       }
       if (batchedEntries.length > 0) {
         batchedGroup.visible = true

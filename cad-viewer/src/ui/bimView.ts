@@ -202,7 +202,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
   let netCardOpen = false
   let netPlacementActive = false
   let netActiveType: BimNetworkEquipmentType = 'wifi_ap'
-  let netDefaultShowCoverage = true
+  let netDefaultShowCoverage = false
   let netDefaultRadiusM = 8
   let netItems: BimNetworkMarkupItem[] = []
   let netSelectedId: string | null = null
