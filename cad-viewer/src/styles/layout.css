@@ -4531,6 +4531,10 @@
   align-items: center;
 }
 
+.bim-topbar-fs-btn {
+  display: none;
+}
+
 .bim-file-meta {
   font-size: 12px;
   color: var(--text-secondary);
@@ -14931,6 +14935,12 @@ body {
     backdrop-filter: blur(2px);
   }
 
+  /* Em < 1024px, oculta a barra de status no Visualizador 2D/3D para nunca cortar o Dock inferior */
+  .app-shell.is-bim-active .statusbar,
+  .app-shell.is-viewer-active .statusbar {
+    display: none !important;
+  }
+
   /* Dock Flutuante Inferior Rolável (2D CAD e 3D BIM) — centralizado, safe-area, sem sobreposição */
   .viewer-touch-dock,
   .bim-touch-dock {
@@ -14945,16 +14955,18 @@ body {
     transform: none;
     width: auto;
     max-width: calc(100vw - 20px);
-    z-index: 30;
-    padding: 4px 6px;
+    min-height: 54px;
+    z-index: 32;
+    padding: 5px 8px;
     border-radius: 14px;
-    background: rgba(6, 16, 34, 0.94);
+    background: rgba(6, 16, 34, 0.95);
     border: 1px solid rgba(147, 197, 253, 0.28);
     border-top: 1.5px solid rgba(250, 204, 21, 0.65);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     box-shadow: 0 12px 32px rgba(2, 8, 20, 0.72);
     overflow-x: auto;
+    overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     white-space: nowrap;
     scrollbar-width: none;
@@ -15090,13 +15102,38 @@ body {
     flex-shrink: 0;
   }
 
-  /* ── Visualizador 3D BIM: Topo 1 linha rolável + Canvas 100% + Bottom Sheets (55vh, z-index 40) ── */
+  /* ── Visualizador 3D BIM: Topo 1 linha limpa + Canvas 100% altura + Bottom Sheets (55vh, z-index 40) ── */
+  .app-shell.is-bim-active .p2-header {
+    display: none !important;
+  }
+
+  .app-shell.is-bim-active .p2-workspace,
+  .app-shell.is-bim-active .p2-content,
+  .app-shell.is-bim-active .p2-compare-host,
+  .app-shell.is-bim-active .bim-view {
+    flex: 1 1 auto !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
   .bim-topbar {
     display: flex !important;
     align-items: center !important;
     flex-wrap: nowrap !important;
     gap: 6px !important;
     padding: 6px 10px !important;
+    border-radius: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-top: 0 !important;
+    flex-shrink: 0 !important;
     overflow-x: auto !important;
     white-space: nowrap !important;
     max-width: 100% !important;
@@ -15122,6 +15159,14 @@ body {
     flex-shrink: 0;
   }
 
+  .bim-topbar-fs-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    border-color: rgba(250, 204, 21, 0.45);
+    color: #fef08a;
+  }
+
   .bim-topbar__views,
   .bim-topbar__clip {
     display: none !important;
@@ -15132,17 +15177,48 @@ body {
     flex-direction: column !important;
     grid-template-columns: 1fr !important;
     position: relative;
-    min-height: 0;
-    flex: 1 1 auto;
+    flex: 1 1 auto !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    overflow: hidden !important;
   }
 
-  .bim-viewport-card {
-    flex: 1 1 auto;
-    min-height: calc(100dvh - 150px);
+  .bim-viewport-card,
+  .bim-viewport-stage,
+  .bim-viewport-host {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-workspace,
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-content,
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-view,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-workspace,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-card,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-stage,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-host {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    min-height: 100dvh !important;
   }
 
   .bim-selection-bar {
     display: none !important;
+  }
+
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-sidepanel.is-sheet-open {
+    display: flex !important;
   }
 
   .bim-sidepanel {
@@ -15299,8 +15375,13 @@ body {
     z-index: 22;
   }
 
+  /* Em < 1024px, Rede/TI já está no Dock inferior — remove o botão duplicado no topo direito */
+  .bim-mat-dock [data-action='bim-net-toggle'] {
+    display: none !important;
+  }
+
   .app-shell.is-fullscreen-mode.is-bim-active .bim-mat-dock {
-    top: 56px !important;
+    top: 10px !important;
   }
 
   .bim-mat-card {
@@ -15318,41 +15399,23 @@ body {
   }
 
   /* Evita sobreposição de HUDs flutuantes do 3D em telas estreitas */
-  .bim-measure-hud {
-    top: 48px !important;
+  .bim-measure-hud,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-measure-hud {
+    top: 10px !important;
     max-width: calc(100vw - 20px) !important;
     left: 10px !important;
     right: 10px;
     z-index: 24;
   }
 
-  .app-shell.is-fullscreen-mode.is-bim-active .bim-measure-hud {
-    top: 98px !important;
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-floating-toast {
+    top: 10px !important;
   }
 
-  .bim-fs-pill {
-    left: 10px !important;
-    right: 10px !important;
-    transform: none !important;
-    width: auto !important;
-    max-width: calc(100vw - 20px) !important;
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 6px;
-    overflow-x: auto;
-    white-space: nowrap;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    z-index: 28;
-  }
-
-  .bim-fs-pill::-webkit-scrollbar {
-    display: none;
-  }
-
-  .bim-fs-pill > * {
-    flex-shrink: 0;
+  /* Remove a barra flutuante superior duplicada em touch / < 1024px (ferramentas concentradas no Dock inferior) */
+  .bim-fs-pill,
+  .app-shell.is-fullscreen-mode.is-bim-active .bim-fs-pill {
+    display: none !important;
   }
 
   /* Topbar mais enxuta em tablet/mobile */
@@ -15462,7 +15525,7 @@ body {
     display: none !important;
   }
 
-  .p2-workspace {
+  .app-shell:not(.is-viewer-active):not(.is-bim-active) .p2-workspace {
     padding-bottom: calc(84px + env(safe-area-inset-bottom)) !important;
   }
 

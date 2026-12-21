@@ -220,6 +220,7 @@ export function createBimView(options: BimViewOptions): BimViewController {
           <span>Abrir arquivo 3D</span>
           <input type="file" accept=".ifc,.glb,.gltf" class="sr-only" data-role="ifc-file-input" />
         </label>
+        <button type="button" class="compare-btn bim-topbar-fs-btn" data-action="bim-topbar-fullscreen" aria-label="Tela Cheia">⛶ Tela Cheia</button>
         <span class="bim-file-meta" data-role="ifc-file-meta">Nenhum modelo IFC carregado</span>
       </div>
 
@@ -611,9 +612,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
               </svg>
               <span>Camadas</span>
             </button>
-            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="fullscreen" aria-label="Tela Cheia">
-              <span aria-hidden="true">⛶</span>
-              <span>Tela Cheia</span>
+            <button type="button" class="viewer-touch-dock__btn" data-touch-bim="fullscreen" aria-label="Tela Cheia" aria-pressed="false">
+              <span data-role="touch-fs-icon" aria-hidden="true">⛶</span>
+              <span data-role="touch-fs-label">Tela Cheia</span>
             </button>
           </div>
         </div>
@@ -733,6 +734,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const touchAnnBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="annotations"]')!
   const touchLayersBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="layers"]')!
   const touchFsBtn = root.querySelector<HTMLButtonElement>('[data-touch-bim="fullscreen"]')!
+  const touchFsIconEl = root.querySelector<HTMLSpanElement>('[data-role="touch-fs-icon"]')!
+  const touchFsLabelEl = root.querySelector<HTMLSpanElement>('[data-role="touch-fs-label"]')!
+  const topbarFsBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-topbar-fullscreen"]')!
   const bimToolSheetEl = root.querySelector<HTMLDivElement>('[data-role="bim-tool-sheet"]')!
   const bimToolSheetHandleEl = root.querySelector<HTMLDivElement>('[data-role="bim-tool-sheet-handle"]')!
   const bimToolSheetTitleEl = root.querySelector<HTMLSpanElement>('[data-role="bim-tool-sheet-title"]')!
@@ -3538,6 +3542,34 @@ export function createBimView(options: BimViewOptions): BimViewController {
     const willOpen = !(bimSheetOpen && sideTab !== 'annotations')
     setBimSheetOpen(willOpen, willOpen ? 'quantities' : undefined)
   })
+  const syncTouchFullscreenUi = (): void => {
+    const shell = root.closest('.app-shell')
+    const isFs = Boolean(shell?.classList.contains('is-fullscreen-mode') || document.fullscreenElement)
+    touchFsBtn.classList.toggle('is-active', isFs)
+    touchFsBtn.setAttribute('aria-pressed', String(isFs))
+    touchFsIconEl.textContent = isFs ? '🗗' : '⛶'
+    touchFsLabelEl.textContent = isFs ? 'Sair' : 'Tela Cheia'
+    topbarFsBtn.classList.toggle('is-active', isFs)
+    topbarFsBtn.textContent = isFs ? '🗗 Sair' : '⛶ Tela Cheia'
+  }
+
+  let fsClassObserver: MutationObserver | null = null
+  const appShellEl = root.closest('.app-shell')
+  if (appShellEl) {
+    fsClassObserver = new MutationObserver(() => {
+      syncTouchFullscreenUi()
+    })
+    fsClassObserver.observe(appShellEl, { attributes: true, attributeFilter: ['class'] })
+  }
+  document.addEventListener('fullscreenchange', syncTouchFullscreenUi)
+  syncTouchFullscreenUi()
+
+  topbarFsBtn.addEventListener('click', () => {
+    closeFsPopovers()
+    closeAllBimSheets()
+    options.onToggleFullscreen?.()
+  })
+
   touchFsBtn.addEventListener('click', () => {
     closeFsPopovers()
     closeAllBimSheets()
@@ -3950,6 +3982,9 @@ export function createBimView(options: BimViewOptions): BimViewController {
     },
     dispose: () => {
       hideInfoToast()
+      fsClassObserver?.disconnect()
+      fsClassObserver = null
+      document.removeEventListener('fullscreenchange', syncTouchFullscreenUi)
       window.removeEventListener('resize', syncTouchBimClass)
       document.removeEventListener('click', handleGlobalDocClick)
       bimViewer.dispose()
