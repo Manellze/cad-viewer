@@ -232,10 +232,21 @@ interface StepParsedMetadata {
   storeys: string[]
 }
 
+const METADATA_CLASSES = new Set([
+  'IFCBUILDINGSTOREY',
+  'IFCRELCONTAINEDINSPATIALSTRUCTURE',
+  'IFCQUANTITYAREA',
+  'IFCQUANTITYVOLUME',
+  'IFCQUANTITYLENGTH',
+  'IFCELEMENTQUANTITY',
+  'IFCRELDEFINESBYPROPERTIES',
+  ...BUILDING_ELEMENT_CLASSES
+])
+
 /**
- * Parser STEP leve em lotes assíncronos para extrair nomes, pavimentos (`IfcBuildingStorey`)
- * e quantitativos (`IfcElementQuantity` / `IfcQuantityArea`, `Volume`, `Length`) sem
- * congelar a barra de progresso em tablets/celulares.
+ * Parser STEP ultra-rápido linha-a-linha (sem regex catastrófica em 100% do arquivo):
+ * ignora ~99% das linhas geométricas (IFCCARTESIANPOINT, IFCPOLYLOOP, IFCFACE...)
+ * antes de alocar substrings, evitando travamento de CPU/RAM em IFCs grandes.
  */
 async function parseStepMetadataAsync(
   text: string,
@@ -254,82 +265,111 @@ async function parseStepMetadataAsync(
   const elementToQtoSets = new Map<number, number[]>()
   const rawElements = new Map<number, { ifcClass: string; name: string }>()
 
-  const entityRe = /#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([\s\S]*?)\)\s*;/gi
   const totalChars = Math.max(1, text.length)
-  let match: RegExpExecArray | null = entityRe.exec(text)
-  let opsSinceYield = 0
+  let pos = 0
+  let linesSinceYield = 0
   let lastYieldAt = performance.now()
 
-  while (match) {
-    const id = Number.parseInt(match[1], 10)
-    const cls = match[2].toUpperCase()
-    const argsRaw = match[3]
+  while (pos < totalChars) {
+    let nl = text.indexOf('\n', pos)
+    if (nl === -1) nl = totalChars
 
-    if (cls === 'IFCBUILDINGSTOREY') {
-      const args = splitStepArgs(argsRaw)
-      const name = args[2] && args[2] !== '$' ? unescapeIfcString(args[2]) : `Pavimento #${id}`
-      storeyNameById.set(id, name)
-    } else if (cls === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
-      const args = splitStepArgs(argsRaw)
-      if (args.length >= 6) {
-        const relatedIds = extractRefIds(args[4])
-        const containerIds = extractRefIds(args[5])
-        if (containerIds.length > 0) {
-          const storeyId = containerIds[0]
-          for (const relId of relatedIds) {
-            elementToStorey.set(relId, `__STOREY_REF__${storeyId}`)
+    // Localiza '#' inicial ignorando espaços
+    let start = pos
+    while (start < nl && text.charCodeAt(start) <= 32) start += 1
+
+    if (start < nl && text.charCodeAt(start) === 35 /* '#' */) {
+      const eqIdx = text.indexOf('=', start + 1)
+      if (eqIdx > start && eqIdx < nl) {
+        let clsStart = eqIdx + 1
+        while (clsStart < nl && text.charCodeAt(clsStart) <= 32) clsStart += 1
+        const openParen = text.indexOf('(', clsStart)
+        if (openParen > clsStart && openParen < nl) {
+          const cls = text.slice(clsStart, openParen).trim().toUpperCase()
+          if (METADATA_CLASSES.has(cls)) {
+            const id = Number.parseInt(text.slice(start + 1, eqIdx).trim(), 10)
+            if (Number.isFinite(id)) {
+              // Suporta entidades relevantes que eventualmente quebrem em múltiplas linhas até ';'
+              let stmtEnd = text.indexOf(';', openParen)
+              if (stmtEnd === -1) stmtEnd = nl
+              let closeParen = text.lastIndexOf(')', stmtEnd)
+              if (closeParen <= openParen) closeParen = stmtEnd
+              const argsRaw = text.slice(openParen + 1, closeParen)
+
+              if (cls === 'IFCBUILDINGSTOREY') {
+                const args = splitStepArgs(argsRaw)
+                const name = args[2] && args[2] !== '$' ? unescapeIfcString(args[2]) : `Pavimento #${id}`
+                storeyNameById.set(id, name)
+              } else if (cls === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
+                const args = splitStepArgs(argsRaw)
+                if (args.length >= 6) {
+                  const relatedIds = extractRefIds(args[4])
+                  const containerIds = extractRefIds(args[5])
+                  if (containerIds.length > 0) {
+                    const storeyId = containerIds[0]
+                    for (const relId of relatedIds) {
+                      elementToStorey.set(relId, `__STOREY_REF__${storeyId}`)
+                    }
+                  }
+                }
+              } else if (cls === 'IFCQUANTITYAREA') {
+                const args = splitStepArgs(argsRaw)
+                const val = Number.parseFloat(args[3] ?? '')
+                if (Number.isFinite(val) && val > 0) {
+                  quantityValueById.set(id, { kind: 'area', value: val })
+                }
+              } else if (cls === 'IFCQUANTITYVOLUME') {
+                const args = splitStepArgs(argsRaw)
+                const val = Number.parseFloat(args[3] ?? '')
+                if (Number.isFinite(val) && val > 0) {
+                  quantityValueById.set(id, { kind: 'volume', value: val })
+                }
+              } else if (cls === 'IFCQUANTITYLENGTH') {
+                const args = splitStepArgs(argsRaw)
+                const val = Number.parseFloat(args[3] ?? '')
+                if (Number.isFinite(val) && val > 0) {
+                  quantityValueById.set(id, { kind: 'length', value: val })
+                }
+              } else if (cls === 'IFCELEMENTQUANTITY') {
+                const args = splitStepArgs(argsRaw)
+                if (args.length >= 6) {
+                  elementQuantitySetById.set(id, extractRefIds(args[5]))
+                }
+              } else if (cls === 'IFCRELDEFINESBYPROPERTIES') {
+                const args = splitStepArgs(argsRaw)
+                if (args.length >= 6) {
+                  const relObjs = extractRefIds(args[4])
+                  const psetRefs = extractRefIds(args[5])
+                  for (const objId of relObjs) {
+                    const existing = elementToQtoSets.get(objId) ?? []
+                    existing.push(...psetRefs)
+                    elementToQtoSets.set(objId, existing)
+                  }
+                }
+              } else if (BUILDING_ELEMENT_CLASSES.has(cls)) {
+                const args = splitStepArgs(argsRaw)
+                const rawName = args[2] && args[2] !== '$' ? unescapeIfcString(args[2]) : `${cls} #${id}`
+                rawElements.set(id, { ifcClass: cls, name: rawName })
+              }
+
+              if (stmtEnd > nl) {
+                const nextNl = text.indexOf('\n', stmtEnd)
+                nl = nextNl === -1 ? totalChars : nextNl
+              }
+            }
           }
         }
       }
-    } else if (cls === 'IFCQUANTITYAREA') {
-      const args = splitStepArgs(argsRaw)
-      const val = Number.parseFloat(args[3] ?? '')
-      if (Number.isFinite(val) && val > 0) {
-        quantityValueById.set(id, { kind: 'area', value: val })
-      }
-    } else if (cls === 'IFCQUANTITYVOLUME') {
-      const args = splitStepArgs(argsRaw)
-      const val = Number.parseFloat(args[3] ?? '')
-      if (Number.isFinite(val) && val > 0) {
-        quantityValueById.set(id, { kind: 'volume', value: val })
-      }
-    } else if (cls === 'IFCQUANTITYLENGTH') {
-      const args = splitStepArgs(argsRaw)
-      const val = Number.parseFloat(args[3] ?? '')
-      if (Number.isFinite(val) && val > 0) {
-        quantityValueById.set(id, { kind: 'length', value: val })
-      }
-    } else if (cls === 'IFCELEMENTQUANTITY') {
-      const args = splitStepArgs(argsRaw)
-      if (args.length >= 6) {
-        elementQuantitySetById.set(id, extractRefIds(args[5]))
-      }
-    } else if (cls === 'IFCRELDEFINESBYPROPERTIES') {
-      const args = splitStepArgs(argsRaw)
-      if (args.length >= 6) {
-        const relObjs = extractRefIds(args[4])
-        const psetRefs = extractRefIds(args[5])
-        for (const objId of relObjs) {
-          const existing = elementToQtoSets.get(objId) ?? []
-          existing.push(...psetRefs)
-          elementToQtoSets.set(objId, existing)
-        }
-      }
-    } else if (BUILDING_ELEMENT_CLASSES.has(cls)) {
-      const args = splitStepArgs(argsRaw)
-      const rawName = args[2] && args[2] !== '$' ? unescapeIfcString(args[2]) : `${cls} #${id}`
-      rawElements.set(id, { ifcClass: cls, name: rawName })
     }
 
-    opsSinceYield += 1
-    if (opsSinceYield >= 800 && performance.now() - lastYieldAt >= 18) {
-      opsSinceYield = 0
-      onProgress?.(Math.min(1, entityRe.lastIndex / totalChars))
+    pos = nl + 1
+    linesSinceYield += 1
+    if (linesSinceYield >= 4000 && performance.now() - lastYieldAt >= 14) {
+      linesSinceYield = 0
+      onProgress?.(Math.min(1, pos / totalChars))
       await yieldToUi()
       lastYieldAt = performance.now()
     }
-
-    match = entityRe.exec(text)
   }
 
   onProgress?.(1)

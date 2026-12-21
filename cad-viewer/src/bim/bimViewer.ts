@@ -11,7 +11,6 @@
 
 import type * as ThreeTypes from 'three'
 import type { IfcMeshGeometryData } from './ifcParser'
-import { getPerformanceSettings } from '../state/performanceSettings'
 import {
   getNetworkEquipmentMeta,
   type BimNetworkMarkupItem
@@ -452,8 +451,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   let batchedEntries: BatchedMeshEntry[] = []
   let sharedHighlightMaterial: ThreeTypes.MeshLambertMaterial | null = null
   const sharedColorMaterials = new Map<string, ThreeTypes.MeshLambertMaterial>()
-  let lastHoverRaycastAt = 0
-  const POINTER_RAYCAST_THROTTLE_MS = 85
+  let pendingDiagLog: { source: string; totalTriangles: number } | null = null
   let pinDisposables: Array<{
     texture: ThreeTypes.CanvasTexture
     spriteMat: ThreeTypes.SpriteMaterial
@@ -1391,24 +1389,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       networkMarkerVisuals.push({ id: item.id, coreMesh, ringMesh, isSelected })
       networkHitMeshes.push(coreMesh, ringMesh)
 
-      // Anel 2D ultra-leve no plano horizontal (24 segmentos) para alcance Wi-Fi / AP — zero overdraw de esfera 3D
+      // Anel 2D ultra-leve em linha (24 segmentos) no plano horizontal para alcance Wi-Fi / AP — zero malha translúcida / zero overdraw
       if (meta.supportsCoverage && item.showCoverage && item.coverageRadiusM > 0) {
         const ringSegs = 24
-        const innerR = Math.max(0.05, item.coverageRadiusM - 0.14)
-        const flatRingGeo = new threeMod.RingGeometry(innerR, item.coverageRadiusM, ringSegs)
-        const flatRingMat = new threeMod.MeshBasicMaterial({
-          color: colorVal,
-          transparent: true,
-          opacity: isSelected ? 0.34 : 0.18,
-          depthWrite: false,
-          side: threeMod.DoubleSide
-        })
-        const flatRingMesh = new threeMod.Mesh(flatRingGeo, flatRingMat)
-        flatRingMesh.position.set(item.x, item.y + 0.02, item.z)
-        flatRingMesh.rotation.x = -Math.PI / 2
-        flatRingMesh.renderOrder = 22
-        networkMarkupsGroup.add(flatRingMesh)
-
         const ringPts: ThreeTypes.Vector3[] = []
         for (let s = 0; s < ringSegs; s += 1) {
           const ang = (s / ringSegs) * Math.PI * 2
@@ -1424,7 +1407,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const rangeMat = new threeMod.LineBasicMaterial({
           color: colorVal,
           transparent: true,
-          opacity: isSelected ? 0.85 : 0.52,
+          opacity: isSelected ? 0.9 : 0.65,
           depthWrite: false
         })
         const rangeLoop = new threeMod.LineLoop(rangeGeo, rangeMat)
@@ -1432,8 +1415,6 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         networkMarkupsGroup.add(rangeLoop)
 
         networkMarkupDisposables.push(() => {
-          flatRingGeo.dispose()
-          flatRingMat.dispose()
           rangeGeo.dispose()
           rangeMat.dispose()
         })
@@ -2069,7 +2050,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
   }
 
   function ensureWalkLoop(): void {
-    if (disposed || navMode !== 'walk') return
+    if (disposed || isPageHidden || isWebglContextLost || navMode !== 'walk') return
     if (walkLoopRafId !== null) return
     walkLoopLastTime = performance.now()
     const tick = (now: number): void => {
@@ -2300,6 +2281,13 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         updateMeasureScreenOverlays()
         updateNetworkMarkupScreenOverlays()
         renderer.render(scene, camera)
+        if (pendingDiagLog) {
+          const diag = pendingDiagLog
+          pendingDiagLog = null
+          console.info(
+            `[BIM 3D Diagnóstico] Origem: ${diag.source} | Malhas (elementos): ${meshEntries.length} | Batched: ${batchedEntries.length} (${batchedGroup?.visible ? 'ativo' : 'inativo'}) | Triângulos: ${diag.totalTriangles.toLocaleString('pt-BR')} | Draw calls: ${renderer.info.render.calls} | Geometrias GPU: ${renderer.info.memory.geometries} | pixelRatio: ${renderer.getPixelRatio()}`
+          )
+        }
       }
     })
   }
@@ -2409,16 +2397,14 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000)
 
-    // Desativa antialias pesado e sombras em tempo real por padrão (ativo apenas em perfil Alta Precisão no desktop)
-    const useQualityAntialias =
-      !isTouchDevice && getPerformanceSettings().renderProfile === 'quality'
+    // Estabilização GPU: antialias desativado, sombras desativadas e pixelRatio fixo em 1
     renderer = new THREE.WebGLRenderer({
-      antialias: useQualityAntialias,
+      antialias: false,
       powerPreference: 'default',
       preserveDrawingBuffer: false
     })
     renderer.shadowMap.enabled = false
-    renderer.setPixelRatio(isTouchDevice ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
+    renderer.setPixelRatio(1)
     renderer.setSize(width, height)
     renderer.localClippingEnabled = false
     renderer.domElement.className = 'bim-webgl-canvas'
@@ -2561,20 +2547,10 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
   }
 
-  function applyRendererPixelRatio(isInteracting: boolean): void {
+  function applyRendererPixelRatio(_isInteracting: boolean): void {
     if (!renderer) return
-    if (isTouchDevice) {
-      renderer.setPixelRatio(1)
-      return
-    }
-    const dpr = window.devicePixelRatio || 1
-    if (isInteracting) {
-      renderer.setPixelRatio(1)
-    } else if (highPerformanceMode) {
-      renderer.setPixelRatio(1)
-    } else {
-      renderer.setPixelRatio(Math.min(dpr, 1.5))
-    }
+    // Temporariamente fixo em 1 para estabilizar GPU integrada em notebooks e tablets
+    renderer.setPixelRatio(1)
   }
 
   function schedulePixelRatioRestore(): void {
@@ -2874,34 +2850,8 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
     }
     if (dragMode === 'none') {
-      if (measureMode !== 'off' && renderer && e.target === renderer.domElement) {
-        const now = performance.now()
-        if (now - lastHoverRaycastAt < POINTER_RAYCAST_THROTTLE_MS) {
-          return
-        }
-        lastHoverRaycastAt = now
-        const snapClose =
-          measureMode === 'area' &&
-          !measureAreaClosed &&
-          measurePoints.length >= 3 &&
-          isPointerNearFirstMeasurePoint(e.clientX, e.clientY)
-        if (snapClose) {
-          measureHoverSnapClose = true
-          measureHoverPoint = { ...measurePoints[0] }
-        } else {
-          measureHoverSnapClose = false
-          measureHoverPoint = raycastModelSurface(e.clientX, e.clientY)
-        }
-        updateMeasurePreviewVisuals()
-        const canStretch = !measureAreaClosed && !isDistanceMeasurementComplete()
-        const nextLive =
-          canStretch && measurePoints.length > 0 && measureHoverPoint
-            ? Math.round(dist3d(measurePoints[measurePoints.length - 1], measureHoverPoint) * 100) / 100
-            : null
-        if (nextLive !== lastEmittedLiveSegmentM) {
-          emitMeasureState()
-        }
-      } else if (measureHoverPoint !== null) {
+      // Zero Raycaster durante movimento do mouse (pointermove) — Raycaster roda exclusivamente em cliques
+      if (measureHoverPoint !== null) {
         measureHoverPoint = null
         measureHoverSnapClose = false
         updateMeasurePreviewVisuals()
@@ -3363,8 +3313,9 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       totalIndicesAll += item.indices.length
     }
     const totalTriangles = Math.floor(totalIndicesAll / 3)
-    // 2) Constrói cópia mesclada por cor apenas no Desktop quando o volume de triângulos cabe com folga na VRAM
-    const buildBatchedCopy = !isTouchDevice && totalTriangles <= 400_000
+    // 2) No desktop, sempre constrói camada batched por cor (~15-40 draw calls em vez de milhares);
+    //    como modelGroup fica visible = false, Three.js não faz upload das malhas individuais para VRAM!
+    const buildBatchedCopy = !isTouchDevice
     const byColor = new Map<string, IfcMeshGeometryData[]>()
 
     for (const item of meshes) {
@@ -3473,6 +3424,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     }
 
     modelGroup.updateMatrixWorld(true)
+    pendingDiagLog = { source: 'IFC', totalTriangles }
     fitModelView()
     applyClipPlane()
     applyCanvasTheme()
@@ -3653,7 +3605,15 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
       }
     }
 
+    let gltfTotalTriangles = 0
+    for (const entry of meshEntries) {
+      const idx = entry.mesh.geometry.getIndex()
+      const posAttr = entry.mesh.geometry.getAttribute('position')
+      gltfTotalTriangles += idx ? Math.floor(idx.count / 3) : posAttr ? Math.floor(posAttr.count / 3) : 0
+    }
+
     modelGroup.updateMatrixWorld(true)
+    pendingDiagLog = { source: file.name, totalTriangles: gltfTotalTriangles }
     fitModelView()
     applyClipPlane()
     applyCanvasTheme()
