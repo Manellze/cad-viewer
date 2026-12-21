@@ -3320,7 +3320,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
       const next = !netPlacementActive
       bimViewer.setNetworkPlacementMode(next)
       if (next) {
-        if (window.matchMedia('(max-width: 1023px)').matches) {
+        const isTabletOrMobile =
+          window.matchMedia('(max-width: 1023px)').matches ||
+          window.matchMedia('(pointer: coarse)').matches
+        if (isTabletOrMobile) {
           setNetworkCardOpen(false)
         }
         const nextLbl = buildNextNetworkLabel(netActiveType, netItems)

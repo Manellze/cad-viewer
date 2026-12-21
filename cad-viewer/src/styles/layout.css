@@ -14930,7 +14930,7 @@ body {
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 35;
+    z-index: 34;
     background: rgba(2, 8, 20, 0.58);
     backdrop-filter: blur(2px);
   }
@@ -15371,9 +15371,15 @@ body {
   }
 
   /* Levantamento de Materiais abre como Bottom Sheet limpo (55vh, z-index 40) em telas < 1024px */
+  /* z-index: auto evita prender os cards position:fixed (.bim-mat-card / .bim-net-card) abaixo do Dock (z-index 32) */
   .bim-mat-dock {
     top: 10px !important;
     right: 10px !important;
+    z-index: auto !important;
+  }
+
+  .bim-mat-dock__pills {
+    position: relative;
     z-index: 22;
   }
 
@@ -16244,13 +16250,88 @@ body {
 }
 
 @media (max-width: 1023px) {
-  .bim-net-card__body {
-    max-height: none;
+  /* Painel Rede / TI (3D) compacto posicionado ACIMA do Dock inferior (zero sobreposição) */
+  .bim-mat-card.bim-net-card {
+    position: fixed !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+    max-height: 46vh !important;
+    overflow-y: auto !important;
+    z-index: 35 !important;
+    border-radius: 14px !important;
+    padding-bottom: 0 !important;
+    box-shadow: 0 14px 36px rgba(2, 8, 20, 0.82);
   }
 
-  .bim-net-place-btn,
-  .bim-net-type-chip,
+  .bim-net-card .bim-mat-card__head {
+    padding: 8px 10px;
+  }
+
+  .bim-net-card__body {
+    padding: 8px 10px 10px;
+    gap: 7px;
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  .bim-net-place-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  .bim-net-types-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    white-space: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 1px;
+  }
+
+  .bim-net-types-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bim-net-type-chip {
+    flex: 0 0 auto;
+    height: 32px;
+    min-height: 32px;
+    padding: 0 9px;
+    white-space: nowrap;
+  }
+
+  .bim-net-wifi-defaults {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .bim-net-card .bim-net-radius-field input {
+    height: 26px !important;
+    min-height: 26px !important;
+    width: 54px;
+    padding: 0 6px;
+  }
+
+  .bim-net-card .bim-net-field input {
+    min-height: 32px !important;
+  }
+
+  .bim-net-list {
+    max-height: 116px;
+  }
+
   .bim-net-export-bar .bim-hud-btn {
-    min-height: 40px;
+    height: 34px;
+    min-height: 34px;
   }
 }
