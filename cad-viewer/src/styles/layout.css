@@ -16249,6 +16249,24 @@ body {
   padding: 0 6px;
 }
 
+.bim-export-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bim-export-menu {
+  min-width: 196px;
+  right: 0;
+  left: auto;
+  z-index: 45;
+}
+
+.bim-export-menu .bim-fs-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 @media (max-width: 1023px) {
   /* Painel Rede / TI (3D) compacto posicionado ACIMA do Dock inferior (zero sobreposição) */
   .bim-mat-card.bim-net-card {

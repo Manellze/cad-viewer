@@ -36,7 +36,9 @@ export interface BimNetworkMarkupItem {
 export interface BimNetworkMarkupProjectFile {
   schema: 'ac-bim-network-markups/v1'
   exportedAt: string
+  modelId: string | null
   modelFileName: string
+  modelBaseY?: number
   items: BimNetworkMarkupItem[]
 }
 
@@ -145,6 +147,18 @@ export function createNetworkMarkupId(): string {
   return `net-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+export function sanitizeExportFileSlug(fileName: string): string {
+  const withoutExt = (fileName || 'modelo-bim').replace(/\.[^.]+$/, '')
+  const slug = withoutExt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+  return slug || 'modelo-bim'
+}
+
 function escapeCsvCell(value: string): string {
   const clean = value.replace(/\r?\n/g, ' ').trim()
   if (clean.includes(';') || clean.includes('"')) {
@@ -153,30 +167,38 @@ function escapeCsvCell(value: string): string {
   return clean
 }
 
-export function buildNetworkMarkupsCsv(items: readonly BimNetworkMarkupItem[]): string {
+export function buildNetworkMarkupsCsv(
+  items: readonly BimNetworkMarkupItem[],
+  modelBaseY = 0
+): string {
   const header = [
+    'ID',
     'Tipo',
     'Rótulo',
-    'X (m)',
-    'Y (m)',
-    'Z (m)',
-    'Cobertura Wi-Fi (m)',
-    'Observações'
+    'X',
+    'Y',
+    'Z',
+    'Altura (m)',
+    'Raio Wi-Fi (m)',
+    'Observação'
   ].join(';')
 
   const rows = items.map((item) => {
     const meta = getNetworkEquipmentMeta(item.type)
-    const coverage =
+    const heightM = item.y - modelBaseY
+    const radiusCell =
       meta.supportsCoverage && item.coverageRadiusM > 0
-        ? `${item.coverageRadiusM.toFixed(1).replace('.', ',')}${item.showCoverage ? '' : ' (oculta)'}`
-        : '—'
+        ? item.coverageRadiusM.toFixed(1).replace('.', ',')
+        : ''
     return [
+      escapeCsvCell(item.id),
       escapeCsvCell(meta.name),
       escapeCsvCell(item.label),
       item.x.toFixed(2).replace('.', ','),
       item.y.toFixed(2).replace('.', ','),
       item.z.toFixed(2).replace('.', ','),
-      escapeCsvCell(coverage),
+      heightM.toFixed(2).replace('.', ','),
+      escapeCsvCell(radiusCell),
       escapeCsvCell(item.notes)
     ].join(';')
   })
@@ -186,12 +208,16 @@ export function buildNetworkMarkupsCsv(items: readonly BimNetworkMarkupItem[]): 
 
 export function serializeNetworkMarkupsJson(
   items: readonly BimNetworkMarkupItem[],
-  modelFileName: string
+  modelFileName: string,
+  modelId: string | null = null,
+  modelBaseY = 0
 ): string {
   const payload: BimNetworkMarkupProjectFile = {
     schema: 'ac-bim-network-markups/v1',
     exportedAt: new Date().toISOString(),
+    modelId,
     modelFileName,
+    modelBaseY: Math.round(modelBaseY * 1000) / 1000,
     items: items.map((item) => ({
       id: item.id,
       type: item.type,

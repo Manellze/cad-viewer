@@ -62,6 +62,7 @@ import {
   createNetworkMarkupId,
   getNetworkEquipmentMeta,
   parseNetworkMarkupsJson,
+  sanitizeExportFileSlug,
   serializeNetworkMarkupsJson,
   type BimNetworkEquipmentType,
   type BimNetworkMarkupItem
@@ -260,6 +261,24 @@ export function createBimView(options: BimViewOptions): BimViewController {
         >
           📡 Rede / TI
         </button>
+        <div class="bim-fs-dropdown bim-export-dropdown" data-role="bim-top-export-wrap">
+          <button
+            type="button"
+            class="compare-btn bim-export-trigger-btn"
+            data-action="bim-top-export-trigger"
+            aria-expanded="false"
+            disabled
+            title="Exportar ou importar pontuações / marcações 3D (PNG, CSV, JSON)"
+          >
+            ↓ Exportar ▾
+          </button>
+          <div class="bim-fs-popover bim-export-menu" data-role="bim-top-export-menu" hidden>
+            <button type="button" class="bim-fs-menu-item" data-bim-net-export="png">📷 Exportar Vista (PNG)</button>
+            <button type="button" class="bim-fs-menu-item" data-bim-net-export="csv">📊 Exportar Lista (CSV)</button>
+            <button type="button" class="bim-fs-menu-item" data-bim-net-export="json">💾 Exportar Projeto (.json)</button>
+            <button type="button" class="bim-fs-menu-item" data-bim-net-export="import">📂 Importar (.json)</button>
+          </div>
+        </div>
         <button
           type="button"
           class="compare-btn bim-info-icon-btn"
@@ -374,6 +393,25 @@ export function createBimView(options: BimViewOptions): BimViewController {
             >
               📡 Rede/TI
             </button>
+
+            <div class="bim-fs-dropdown bim-export-dropdown" data-role="bim-fs-export-wrap">
+              <button
+                type="button"
+                class="bim-fs-btn"
+                data-action="bim-fs-export-trigger"
+                aria-expanded="false"
+                disabled
+                title="Exportar ou importar pontuações 3D (PNG, CSV, JSON)"
+              >
+                ↓ Exportar ▾
+              </button>
+              <div class="bim-fs-popover bim-export-menu" data-role="bim-fs-export-menu" hidden>
+                <button type="button" class="bim-fs-menu-item" data-bim-net-export="png">📷 Exportar Vista (PNG)</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-net-export="csv">📊 Exportar Lista (CSV)</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-net-export="json">💾 Exportar (.json)</button>
+                <button type="button" class="bim-fs-menu-item" data-bim-net-export="import">📂 Importar (.json)</button>
+              </div>
+            </div>
 
             <button
               type="button"
@@ -781,6 +819,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
   const fsWalkToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-walk"]')!
   const fsMeasureToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-measure"]')!
   const fsNetToggleBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-toggle-net"]')!
+  const topExportTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-top-export-trigger"]')!
+  const topExportMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-top-export-menu"]')!
+  const fsExportTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-export-trigger"]')!
+  const fsExportMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-export-menu"]')!
   const fsViewsTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-views-trigger"]')!
   const fsViewsMenuEl = root.querySelector<HTMLDivElement>('[data-role="bim-fs-views-menu"]')!
   const fsClipTriggerBtn = root.querySelector<HTMLButtonElement>('[data-action="bim-fs-clip-trigger"]')!
@@ -859,6 +901,10 @@ export function createBimView(options: BimViewOptions): BimViewController {
     fsViewsTriggerBtn.setAttribute('aria-expanded', 'false')
     fsClipMenuEl.hidden = true
     fsClipTriggerBtn.setAttribute('aria-expanded', 'false')
+    topExportMenuEl.hidden = true
+    topExportTriggerBtn.setAttribute('aria-expanded', 'false')
+    fsExportMenuEl.hidden = true
+    fsExportTriggerBtn.setAttribute('aria-expanded', 'false')
     shortcutsWrapEl.classList.remove('is-open')
     shortcutsBtn.setAttribute('aria-expanded', 'false')
   }
@@ -1687,6 +1733,17 @@ export function createBimView(options: BimViewOptions): BimViewController {
     netTopToggleBtn.disabled = !hasModel
     fsNetToggleBtn.disabled = !hasModel
     touchNetworkBtn.disabled = !hasModel
+    topExportTriggerBtn.disabled = !hasModel
+    fsExportTriggerBtn.disabled = !hasModel
+
+    root.querySelectorAll<HTMLButtonElement>('[data-bim-net-export]').forEach((btn) => {
+      const kind = btn.dataset.bimNetExport
+      if (kind === 'csv' || kind === 'json') {
+        btn.disabled = !hasModel || netItems.length === 0
+      } else {
+        btn.disabled = !hasModel
+      }
+    })
 
     const activeVisual = netCardOpen || netPlacementActive
     netTopToggleBtn.classList.toggle('is-active', activeVisual)
@@ -1740,6 +1797,62 @@ export function createBimView(options: BimViewOptions): BimViewController {
     a.click()
     a.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 4000)
+  }
+
+  const getExportSlug = (): string => sanitizeExportFileSlug(model?.fileName || 'modelo-bim')
+
+  const exportNetworkListCsv = (): void => {
+    if (netItems.length === 0) {
+      setInfo('Nenhuma pontuação 3D marcada para exportar em CSV.', { durationMs: 3000 })
+      return
+    }
+    const slug = getExportSlug()
+    const baseY = bimViewer.getModelBaseY()
+    downloadTextFile(
+      buildNetworkMarkupsCsv(netItems, baseY),
+      `pontuacoes-3d-${slug}.csv`,
+      'text/csv;charset=utf-8'
+    )
+    setInfo(`Lista CSV exportada com ${netItems.length} pontuação(ões) 3D.`, { durationMs: 3200 })
+  }
+
+  const exportNetworkProjectJson = (): void => {
+    if (netItems.length === 0) {
+      setInfo('Nenhuma pontuação 3D marcada para exportar em JSON.', { durationMs: 3000 })
+      return
+    }
+    const slug = getExportSlug()
+    const modelId = activeRevision?.revisionId ?? activeRevision?.documentId ?? null
+    const baseY = bimViewer.getModelBaseY()
+    downloadTextFile(
+      serializeNetworkMarkupsJson(netItems, model?.fileName || 'modelo.ifc', modelId, baseY),
+      `pontuacoes-3d-${slug}.json`,
+      'application/json;charset=utf-8'
+    )
+    setInfo(`Arquivo JSON exportado com ${netItems.length} pontuação(ões) 3D.`, { durationMs: 3200 })
+  }
+
+  const triggerImportNetworkJson = (): void => {
+    netImportInputEl.value = ''
+    netImportInputEl.click()
+  }
+
+  const exportNetworkViewPng = (): void => {
+    const dataUrl = bimViewer.capturePngDataUrl()
+    if (!dataUrl) {
+      setError('Não foi possível capturar a vista 3D em PNG.')
+      return
+    }
+    const slug = getExportSlug()
+    const a = document.createElement('a')
+    a.href = dataUrl
+    a.download = `pontuacoes-3d-${slug}.png`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setInfo(`Vista PNG "pontuacoes-3d-${slug}.png" exportada com os marcadores visíveis.`, {
+      durationMs: 3200
+    })
   }
 
   const renderNetworkCard = (): void => {
@@ -1900,11 +2013,11 @@ export function createBimView(options: BimViewOptions): BimViewController {
         </div>
         ${listHtml}
 
-        <div class="bim-net-export-bar">
-          <button type="button" class="bim-hud-btn" data-action="bim-net-export-csv" ${netItems.length === 0 ? 'disabled' : ''} title="Exportar lista de equipamentos em CSV">↓ CSV</button>
-          <button type="button" class="bim-hud-btn" data-action="bim-net-export-json" ${netItems.length === 0 ? 'disabled' : ''} title="Exportar projeto de marcações (.json)">↓ JSON</button>
-          <button type="button" class="bim-hud-btn" data-action="bim-net-import-json" title="Importar marcações salvas (.json)">↑ JSON</button>
-          <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-net-export-png" title="Capturar vista atual do 3D em PNG com os marcadores visíveis">📷 PNG</button>
+        <div class="bim-net-export-bar" role="group" aria-label="Exportar e importar pontuações 3D">
+          <button type="button" class="bim-hud-btn bim-hud-btn--accent" data-action="bim-net-export-png" title="Exportar vista 3D atual com pinos e rótulos em PNG">📷 PNG</button>
+          <button type="button" class="bim-hud-btn" data-action="bim-net-export-csv" ${netItems.length === 0 ? 'disabled' : ''} title="Exportar lista de pontuações em CSV (UTF-8 Excel)">↓ CSV</button>
+          <button type="button" class="bim-hud-btn" data-action="bim-net-export-json" ${netItems.length === 0 ? 'disabled' : ''} title="Salvar pontuações 3D em arquivo .json">↓ JSON</button>
+          <button type="button" class="bim-hud-btn" data-action="bim-net-import-json" title="Restaurar pontuações 3D a partir de um arquivo .json">↑ JSON</button>
         </div>
       </div>
     `
@@ -3169,6 +3282,35 @@ export function createBimView(options: BimViewOptions): BimViewController {
     fsClipTriggerBtn.setAttribute('aria-expanded', String(willOpen))
   })
 
+  topExportTriggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (!model) return
+    const willOpen = topExportMenuEl.hidden
+    closeFsPopovers()
+    topExportMenuEl.hidden = !willOpen
+    topExportTriggerBtn.setAttribute('aria-expanded', String(willOpen))
+  })
+
+  fsExportTriggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (!model) return
+    const willOpen = fsExportMenuEl.hidden
+    closeFsPopovers()
+    fsExportMenuEl.hidden = !willOpen
+    fsExportTriggerBtn.setAttribute('aria-expanded', String(willOpen))
+  })
+
+  root.querySelectorAll<HTMLButtonElement>('[data-bim-net-export]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.bimNetExport
+      closeFsPopovers()
+      if (kind === 'png') exportNetworkViewPng()
+      else if (kind === 'csv') exportNetworkListCsv()
+      else if (kind === 'json') exportNetworkProjectJson()
+      else if (kind === 'import') triggerImportNetworkJson()
+    })
+  })
+
   fsExitBtn.addEventListener('click', () => {
     closeFsPopovers()
     options.onExitFullscreen?.()
@@ -3379,51 +3521,26 @@ export function createBimView(options: BimViewOptions): BimViewController {
     }
 
     const exportCsvBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-csv"]')
-    if (exportCsvBtn && netItems.length > 0) {
-      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
-      downloadTextFile(
-        buildNetworkMarkupsCsv(netItems),
-        `${base}_infra_rede_ti.csv`,
-        'text/csv;charset=utf-8'
-      )
-      setInfo(`Lista CSV exportada com ${netItems.length} ponto(s) de Rede / TI.`, { durationMs: 3200 })
+    if (exportCsvBtn) {
+      exportNetworkListCsv()
       return
     }
 
     const exportJsonBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-json"]')
-    if (exportJsonBtn && netItems.length > 0) {
-      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
-      downloadTextFile(
-        serializeNetworkMarkupsJson(netItems, model?.fileName || 'modelo.ifc'),
-        `${base}_infra_rede_ti.json`,
-        'application/json;charset=utf-8'
-      )
-      setInfo(`Projeto JSON exportado com ${netItems.length} equipamento(s).`, { durationMs: 3200 })
+    if (exportJsonBtn) {
+      exportNetworkProjectJson()
       return
     }
 
     const importJsonBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-import-json"]')
     if (importJsonBtn) {
-      netImportInputEl.value = ''
-      netImportInputEl.click()
+      triggerImportNetworkJson()
       return
     }
 
     const exportPngBtn = target.closest<HTMLButtonElement>('[data-action="bim-net-export-png"]')
     if (exportPngBtn) {
-      const dataUrl = bimViewer.capturePngDataUrl()
-      if (!dataUrl) {
-        setError('Não foi possível capturar a vista 3D em PNG.')
-        return
-      }
-      const base = (model?.fileName || 'modelo_bim').replace(/\.[^.]+$/, '')
-      const a = document.createElement('a')
-      a.href = dataUrl
-      a.download = `${base}_vista_rede_ti.png`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      setInfo('Vista 3D com marcadores Rede / TI exportada em PNG.', { durationMs: 3200 })
+      exportNetworkViewPng()
       return
     }
 

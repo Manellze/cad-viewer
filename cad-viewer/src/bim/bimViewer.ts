@@ -215,6 +215,7 @@ export interface BimViewerController {
   setNetworkMarkups: (items: readonly BimNetworkMarkupItem[], selectedId: string | null) => void
   focusNetworkMarkup: (item: BimNetworkMarkupItem) => void
   capturePngDataUrl: () => string | null
+  getModelBaseY: () => number
   getWalkCameraSnapshot: () => BimWalkCameraSnapshot
   applyWalkCameraSnapshot: (snapshot: BimWalkCameraSnapshot, animate?: boolean) => void
   getFullCameraState: () => BimCameraPersistState
@@ -1508,6 +1509,24 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     updateCameraPosition()
   }
 
+  function drawRoundedRectPath(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ): void {
+    const radius = Math.min(r, w / 2, h / 2)
+    ctx.beginPath()
+    ctx.moveTo(x + radius, y)
+    ctx.arcTo(x + w, y, x + w, y + h, radius)
+    ctx.arcTo(x + w, y + h, x, y + h, radius)
+    ctx.arcTo(x, y + h, x, y, radius)
+    ctx.arcTo(x, y, x + w, y, radius)
+    ctx.closePath()
+  }
+
   function capturePngDataUrl(): string | null {
     if (!renderer || !scene || !camera || !THREE || isWebglContextLost) return null
     // Render síncrono imediato para garantir o frame mais recente no canvas WebGL
@@ -1527,12 +1546,48 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
 
     ctx.drawImage(srcCanvas, 0, 0, outW, outH)
 
-    // Sobrepõe as etiquetas dos equipamentos Rede / TI na captura PNG
+    const scaleX = outW / Math.max(1, container.clientWidth)
+    const scaleY = outH / Math.max(1, container.clientHeight)
+    const dprScale = Math.max(1, (scaleX + scaleY) * 0.5)
+    const proj = new THREE.Vector3()
+
+    // Sobrepõe rótulos de medição 3D visíveis (HTML overlay)
+    if (measureStaticLabels.length > 0) {
+      const mFontSize = Math.round(11 * dprScale)
+      ctx.font = `700 ${mFontSize}px "JetBrains Mono", monospace`
+      ctx.textBaseline = 'middle'
+      for (const lbl of measureStaticLabels) {
+        if (lbl.el.hidden) continue
+        proj.set(lbl.x, lbl.y, lbl.z).project(camera)
+        if (proj.z < -1 || proj.z > 1) continue
+        const sx = (proj.x * 0.5 + 0.5) * outW
+        const sy = (-proj.y * 0.5 + 0.5) * outH
+        if (sx < 0 || sx > outW || sy < 0 || sy > outH) continue
+
+        const text = (lbl.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+        if (!text) continue
+        const padX = 7 * dprScale
+        const textW = ctx.measureText(text).width
+        const pillW = padX * 2 + textW
+        const pillH = Math.round(20 * dprScale)
+        const px = sx - pillW / 2
+        const py = sy - pillH / 2
+
+        ctx.save()
+        ctx.fillStyle = 'rgba(6, 16, 34, 0.9)'
+        ctx.strokeStyle = '#facc15'
+        ctx.lineWidth = Math.max(1.2, 1.4 * dprScale)
+        drawRoundedRectPath(ctx, px, py, pillW, pillH, 4 * dprScale)
+        ctx.fill()
+        ctx.stroke()
+        ctx.fillStyle = '#fef08a'
+        ctx.fillText(text, px + padX, py + pillH / 2 + 0.5 * dprScale)
+        ctx.restore()
+      }
+    }
+
+    // Sobrepõe os pinos e etiquetas dos equipamentos Rede / TI na captura PNG
     if (networkLabels.length > 0) {
-      const scaleX = outW / Math.max(1, container.clientWidth)
-      const scaleY = outH / Math.max(1, container.clientHeight)
-      const dprScale = Math.max(1, (scaleX + scaleY) * 0.5)
-      const proj = new THREE.Vector3()
       const fontSize = Math.round(11.5 * dprScale)
       ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`
       ctx.textBaseline = 'middle'
@@ -1544,21 +1599,30 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
         const sy = (-proj.y * 0.5 + 0.5) * outH
         if (sx < 0 || sx > outW || sy < 0 || sy > outH) continue
 
+        // Pino nítido sobre o ponto 3D
+        const pinR = 4.6 * dprScale
+        ctx.save()
+        ctx.fillStyle = lbl.colorHex
+        ctx.strokeStyle = lbl.isSelected ? '#facc15' : '#ffffff'
+        ctx.lineWidth = Math.max(1.5, 1.8 * dprScale)
+        ctx.beginPath()
+        ctx.arc(sx, sy, pinR, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+
         const padX = 8 * dprScale
         const dotR = 3.6 * dprScale
         const gap = 5 * dprScale
         const textW = ctx.measureText(lbl.label).width
         const pillW = padX * 2 + dotR * 2 + gap + textW
         const pillH = Math.round(22 * dprScale)
-        const px = sx - pillW / 2
-        const py = sy - pillH - 12 * dprScale
+        const px = Math.min(Math.max(4, sx - pillW / 2), outW - pillW - 4)
+        const py = Math.max(4, sy - pillH - 10 * dprScale)
 
-        ctx.save()
         ctx.fillStyle = 'rgba(6, 16, 34, 0.92)'
         ctx.strokeStyle = lbl.isSelected ? '#facc15' : lbl.colorHex
         ctx.lineWidth = Math.max(1.2, (lbl.isSelected ? 2 : 1.4) * dprScale)
-        ctx.beginPath()
-        ctx.roundRect(px, py, pillW, pillH, 5 * dprScale)
+        drawRoundedRectPath(ctx, px, py, pillW, pillH, 5 * dprScale)
         ctx.fill()
         ctx.stroke()
 
@@ -3641,6 +3705,7 @@ export function createBimViewer(options: BimViewerOptions): BimViewerController 
     setNetworkMarkups,
     focusNetworkMarkup,
     capturePngDataUrl,
+    getModelBaseY: () => bboxMin.y,
     getWalkCameraSnapshot,
     applyWalkCameraSnapshot,
     getFullCameraState,
