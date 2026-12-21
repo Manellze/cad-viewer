@@ -242,7 +242,7 @@ export function createPhase2Workspace(
     onStatusMessage: options.onStatusMessage
   })
   const compareHost = document.createElement('div')
-  compareHost.className = 'p2-compare-host'
+  compareHost.className = 'p2-compare-host p2-compare-host--compare'
   compareHost.hidden = true
   const compareView = createCompareView({
     container: compareHost,
@@ -255,7 +255,7 @@ export function createPhase2Workspace(
   })
 
   const bimHost = document.createElement('div')
-  bimHost.className = 'p2-compare-host'
+  bimHost.className = 'p2-compare-host p2-compare-host--bim'
   bimHost.hidden = true
   const bimView = createBimView({
     container: bimHost,

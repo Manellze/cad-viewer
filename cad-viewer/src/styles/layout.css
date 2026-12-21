@@ -3027,7 +3027,7 @@
 .p2-unauth[hidden],
 .p2-content[hidden],
 .p2-card-form[hidden] {
-  display: none;
+  display: none !important;
 }
 
 .p2-workspace {
@@ -3878,7 +3878,7 @@
 }
 
 .p2-compare-host[hidden] {
-  display: none;
+  display: none !important;
 }
 
 .compare-view {
@@ -12553,9 +12553,9 @@
   display: none !important;
 }
 
-.app-shell.is-fullscreen-mode.is-bim-active .p2-workspace,
-.app-shell.is-fullscreen-mode.is-bim-active .p2-content,
-.app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host,
+.app-shell.is-fullscreen-mode.is-bim-active .p2-workspace:not([hidden]),
+.app-shell.is-fullscreen-mode.is-bim-active .p2-content:not([hidden]),
+.app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host:not([hidden]),
 .app-shell.is-fullscreen-mode.is-bim-active .bim-view,
 .app-shell.is-fullscreen-mode.is-bim-active .bim-workspace,
 .app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-card,
@@ -15103,13 +15103,15 @@ body {
   }
 
   /* ── Visualizador 3D BIM: Topo 1 linha limpa + Canvas 100% altura + Bottom Sheets (55vh, z-index 40) ── */
-  .app-shell.is-bim-active .p2-header {
+  .app-shell.is-bim-active .p2-header,
+  .app-shell.is-bim-active .p2-compare-host[hidden],
+  .app-shell.is-bim-active .p2-compare-host--compare {
     display: none !important;
   }
 
-  .app-shell.is-bim-active .p2-workspace,
-  .app-shell.is-bim-active .p2-content,
-  .app-shell.is-bim-active .p2-compare-host,
+  .app-shell.is-bim-active .p2-workspace:not([hidden]),
+  .app-shell.is-bim-active .p2-content:not([hidden]),
+  .app-shell.is-bim-active .p2-compare-host:not([hidden]),
   .app-shell.is-bim-active .bim-view {
     flex: 1 1 auto !important;
     height: 100% !important;
@@ -15200,9 +15202,9 @@ body {
     padding: 0 !important;
   }
 
-  .app-shell.is-fullscreen-mode.is-bim-active .p2-workspace,
-  .app-shell.is-fullscreen-mode.is-bim-active .p2-content,
-  .app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host,
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-workspace:not([hidden]),
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-content:not([hidden]),
+  .app-shell.is-fullscreen-mode.is-bim-active .p2-compare-host:not([hidden]),
   .app-shell.is-fullscreen-mode.is-bim-active .bim-view,
   .app-shell.is-fullscreen-mode.is-bim-active .bim-workspace,
   .app-shell.is-fullscreen-mode.is-bim-active .bim-viewport-card,
