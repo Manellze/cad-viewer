@@ -75,6 +75,42 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;')
 }
 
+type FolderCategoryFilter = 'with_files' | 'all' | 'estrutural' | 'instalacoes' | 'arquitetura'
+type FolderViewMode = 'list' | 'cards'
+
+function normalizeForMatch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+}
+
+function classifyFolderCategory(folderName: string): 'estrutural' | 'instalacoes' | 'arquitetura' | 'outros' {
+  const n = normalizeForMatch(folderName)
+  if (
+    /ELETRIC|HIDR|SANIT|ESGOTO|AGUA|INCEND|SPDA|PPCI|GAS|CLIMAT|AVAC|HVAC|AR COND|LOGIC|REDE|TELECOM|CFTV|AUTOMAC|\bTI\b|DADOS|LUMINOTEC|EXAUST|BOMBA|MEP|INSTALAC/.test(
+      n
+    )
+  ) {
+    return 'instalacoes'
+  }
+  if (
+    /ARQUITET|INTERIOR|AMBIENT|PAISAG|FACHAD|\bBIM\b|\b3D\b|MAQUETE|DECOR|LAYOUT|MARCENAR|ACABAM|REVEST|FORRO|ESQUADR|DETALH|HUMANIZ|SINALIZ|COMUNICACAO/.test(
+      n
+    )
+  ) {
+    return 'arquitetura'
+  }
+  if (
+    /ESTRUTUR|FUNDAC|CONCRET|ALVENAR|TOPOGRAF|TERRAPLEN|CONTENC|SONDAG|CANT|OBRA|DRENAG|PAVIMENT|URBAN|INFRA|IMPLANT|DEMOLIC|ORCAMENT|CRONOGRAM|MEMORIAL|LAUDO|GEO|LEGAL|APROVAC|TERRENO/.test(
+      n
+    )
+  ) {
+    return 'estrutural'
+  }
+  return 'outros'
+}
+
 function getFileFormatTag(fileName: string): { label: string; toolLabel: string } {
   const lower = fileName.toLowerCase()
   if (lower.endsWith('.pdf')) return { label: 'PDF', toolLabel: 'Abrir PDF' }
@@ -222,10 +258,10 @@ export function createProjectManagementView(
 
             <section class="folders-section-card" data-role="pm-folders-section" aria-label="Pastas e Disciplinas da Obra">
               <div class="folders-toolbar md-folders-toolbar">
-                <div class="folders-toolbar-left md-folders-toolbar-left">
+                <div class="md-folders-top-row">
                   <div class="folders-count-label">
                     <span>PASTAS DA OBRA</span>
-                    <span class="folders-count-badge" data-role="pm-folders-heading">0 de 0 pasta(s)</span>
+                    <span class="folders-count-badge" data-role="pm-folders-heading">0</span>
                   </div>
 
                   <div class="pm-search-box md-folder-search-box">
@@ -237,20 +273,57 @@ export function createProjectManagementView(
                       type="search"
                       class="pm-search-input-field md-folder-search-input"
                       data-role="pm-folder-search"
-                      placeholder="Pesquisar pasta, disciplina ou arquivo/revisão..."
+                      placeholder="Pesquisar pasta, disciplina ou arquivo..."
                     />
                   </div>
 
-                  <label class="toggle-check-pill">
-                    <input type="checkbox" data-role="pm-hide-empty-folders" />
-                    <span>Ocultar vazias</span>
-                  </label>
+                  <div class="md-view-toggle" role="group" aria-label="Modo de visualização das pastas">
+                    <button
+                      type="button"
+                      class="md-view-toggle__btn is-active"
+                      data-folder-view="list"
+                      aria-pressed="true"
+                      title="Lista compacta (padrão)"
+                    >
+                      <span aria-hidden="true">≡</span>
+                      <span>Lista</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="md-view-toggle__btn"
+                      data-folder-view="cards"
+                      aria-pressed="false"
+                      title="Cards detalhados"
+                    >
+                      <span aria-hidden="true">⊞</span>
+                      <span>Cards</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div class="folders-summary-right" data-role="pm-folders-summary">0 pastas com documentos</div>
+                <div class="md-folders-filter-bar">
+                  <div class="md-filter-pills" role="tablist" aria-label="Filtrar pastas por categoria" data-role="pm-folder-pills">
+                    <button type="button" class="md-filter-pill is-active" role="tab" aria-selected="true" data-folder-filter="with_files">
+                      Com arquivos
+                    </button>
+                    <button type="button" class="md-filter-pill" role="tab" aria-selected="false" data-folder-filter="all">
+                      Todas
+                    </button>
+                    <button type="button" class="md-filter-pill" role="tab" aria-selected="false" data-folder-filter="estrutural">
+                      Estrutural &amp; Obra
+                    </button>
+                    <button type="button" class="md-filter-pill" role="tab" aria-selected="false" data-folder-filter="instalacoes">
+                      Instalações
+                    </button>
+                    <button type="button" class="md-filter-pill" role="tab" aria-selected="false" data-folder-filter="arquitetura">
+                      Arquitetura
+                    </button>
+                  </div>
+                  <div class="folders-summary-right md-folders-shown-count" data-role="pm-folders-summary">0 exibida(s)</div>
+                </div>
               </div>
 
-              <div class="folders-grid md-folders-grid" data-role="pm-folders-list"></div>
+              <div class="folders-grid md-folders-grid md-folders-grid--list" data-role="pm-folders-list"></div>
             </section>
           </div>
         </div>
@@ -333,7 +406,8 @@ export function createProjectManagementView(
   const drawerEl = root.querySelector<HTMLDivElement>('[data-role="pm-drawer"]')!
   const foldersListEl = root.querySelector<HTMLDivElement>('[data-role="pm-folders-list"]')!
   const folderSearchInput = root.querySelector<HTMLInputElement>('[data-role="pm-folder-search"]')!
-  const hideEmptyFoldersEl = root.querySelector<HTMLInputElement>('[data-role="pm-hide-empty-folders"]')!
+  const folderViewButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-folder-view]'))
+  const folderFilterPills = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-folder-filter]'))
   const addFolderBtn = root.querySelector<HTMLButtonElement>('[data-action="pm-add-folder"]')!
   const obraHistoryWrapEl = root.querySelector<HTMLLabelElement>('[data-role="pm-obra-history-wrap"]')!
   const obraShowHistoryEl = root.querySelector<HTMLInputElement>('[data-role="pm-obra-show-history"]')!
@@ -360,7 +434,8 @@ export function createProjectManagementView(
   let selectedFolderId: string = ''
   let selectedFolderName: string = ''
   let folderSearchQuery = ''
-  let hideEmptyFolders = false
+  let folderCategoryFilter: FolderCategoryFilter = 'with_files'
+  let folderViewMode: FolderViewMode = 'list'
   let obraShowHistory = false
   let searchQuery = ''
   let statusFilter: RevisionStatus | '' = ''
@@ -1039,20 +1114,36 @@ export function createProjectManagementView(
     })
   }
 
+  const syncFolderControlsUi = (): void => {
+    for (const btn of folderViewButtons) {
+      const active = btn.dataset.folderView === folderViewMode
+      btn.classList.toggle('is-active', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
+    for (const pill of folderFilterPills) {
+      const active = pill.dataset.folderFilter === folderCategoryFilter
+      pill.classList.toggle('is-active', active)
+      pill.setAttribute('aria-selected', String(active))
+    }
+    foldersListEl.classList.toggle('md-folders-grid--list', folderViewMode === 'list')
+    foldersListEl.classList.toggle('md-folders-grid--cards', folderViewMode === 'cards')
+  }
+
   const renderFolders = (): void => {
+    syncFolderControlsUi()
     const fNeedle = folderSearchQuery.trim().toLowerCase()
     const isAdmin = can('manage_obras')
 
     if (!activeObraId) {
-      foldersHeadingEl.textContent = '0 de 0 pasta(s)'
-      foldersSummaryEl.textContent = '0 pastas com documentos'
+      foldersHeadingEl.textContent = '0'
+      foldersSummaryEl.textContent = '0 exibida(s)'
       foldersListEl.innerHTML = ''
       return
     }
 
     if (isLoadingFolders && folders.length === 0) {
-      foldersHeadingEl.textContent = 'Carregando...'
-      foldersSummaryEl.textContent = 'Carregando pastas...'
+      foldersHeadingEl.textContent = '...'
+      foldersSummaryEl.textContent = 'Carregando...'
       foldersListEl.innerHTML = `
         <div class="folders-empty-state">
           <div class="pm-page-kicker pm-page-kicker--center">CARREGANDO PASTAS DA OBRA</div>
@@ -1064,7 +1155,18 @@ export function createProjectManagementView(
 
     const populatedCount = folders.filter((f) => f.documentCount > 0).length
     const visibleFolders = folders.filter((f) => {
-      if (hideEmptyFolders && f.documentCount === 0) return false
+      if (folderCategoryFilter === 'with_files' && f.documentCount === 0) {
+        return false
+      }
+      if (
+        folderCategoryFilter === 'estrutural' ||
+        folderCategoryFilter === 'instalacoes' ||
+        folderCategoryFilter === 'arquitetura'
+      ) {
+        if (classifyFolderCategory(f.name) !== folderCategoryFilter) {
+          return false
+        }
+      }
       if (!fNeedle) return true
       const searchable = [
         f.name,
@@ -1078,18 +1180,68 @@ export function createProjectManagementView(
       return searchable.includes(fNeedle)
     })
 
-    foldersHeadingEl.textContent = `${visibleFolders.length} de ${folders.length} pasta(s)`
-
-    foldersSummaryEl.textContent =
-      populatedCount === 1 ? '1 pasta com documentos' : `${populatedCount} pastas com documentos`
+    foldersHeadingEl.textContent = `${populatedCount}/${folders.length}`
+    foldersSummaryEl.textContent = `${visibleFolders.length} exibida(s)`
 
     if (visibleFolders.length === 0) {
+      const canShowAllShortcut = folderCategoryFilter !== 'all' && folders.length > 0
+      const emptyReason =
+        folderCategoryFilter === 'with_files' && populatedCount === 0
+          ? 'Esta obra ainda não possui arquivos enviados em nenhuma pasta.'
+          : 'Nenhuma pasta ou arquivo corresponde ao filtro aplicado.'
       foldersListEl.innerHTML = `
         <div class="folders-empty-state">
-          <div class="pm-page-kicker pm-page-kicker--center">NENHUMA PASTA ENCONTRADA</div>
-          <p class="pm-page-subtitle">Nenhuma pasta ou arquivo corresponde ao filtro aplicado.</p>
+          <div class="pm-page-kicker pm-page-kicker--center">NENHUMA PASTA EXIBIDA</div>
+          <p class="pm-page-subtitle">${emptyReason}</p>
+          ${
+            canShowAllShortcut
+              ? `<button type="button" class="btn-ghost-tech md-empty-show-all-btn" data-action="pm-show-all-folders">Ver todas as ${folders.length} pasta(s)</button>`
+              : ''
+          }
         </div>
       `
+      return
+    }
+
+    if (folderViewMode === 'list') {
+      foldersListEl.innerHTML = visibleFolders
+        .map((f) => {
+          const discKey = f.discipline_id ?? f.id
+          const total = f.documentCount
+          const vig = f.approvedCount ?? 0
+          const hasDocs = total > 0
+          const stateClass = hasDocs ? 'folder-card--has-docs' : 'folder-card--empty'
+          const hiddenClass = f.isHidden ? 'is-hidden-folder' : ''
+          const latestHint = [f.latestDocCode, f.latestRevLabel, f.latestFileName].filter(Boolean).join(' · ')
+          return `
+            <article
+              role="button"
+              tabindex="0"
+              class="folder-card folder-compact-item ${stateClass} ${hiddenClass}"
+              data-folder-id="${escapeHtml(discKey)}"
+              data-folder-name="${escapeHtml(f.name)}"
+              data-folder-has-docs="${hasDocs ? 'true' : 'false'}"
+              title="${escapeHtml(f.name)} — Vigentes: ${vig} / Docs: ${total}${latestHint ? ` (${escapeHtml(latestHint)})` : ''}"
+            >
+              <div class="folder-compact-item__left">
+                <svg class="folder-icon folder-compact-item__icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"></path>
+                </svg>
+                <span class="folder-compact-item__name">${escapeHtml(f.name)}</span>
+              </div>
+              <div class="folder-compact-item__right">
+                <span class="folder-compact-item__ratio${hasDocs ? ' is-populated' : ''}" title="Vigentes / Documentos">${vig}/${total}</span>
+                ${
+                  hasDocs
+                    ? `<button type="button" class="folder-compact-qr-btn" data-folder-action="open-qr" data-folder-id="${escapeHtml(discKey)}" data-folder-name="${escapeHtml(f.name)}" title="QR Vigência">QR</button>`
+                    : ''
+                }
+                <span class="folder-arrow" aria-hidden="true">→</span>
+              </div>
+            </article>
+          `
+        })
+        .join('')
       return
     }
 
@@ -1675,12 +1827,8 @@ export function createProjectManagementView(
     currentLevel = 'folders'
     options.onSelectObra?.(nextObraId)
     void refreshDocuments()
-    if (window.matchMedia('(max-width: 1023px)').matches) {
+    if (window.matchMedia('(max-width: 767px)').matches) {
       root.dispatchEvent(new CustomEvent('ac:mobile-focus-pastas', { bubbles: true }))
-      window.requestAnimationFrame(() => {
-        const foldersSection = root.querySelector<HTMLElement>('[data-role="pm-level-folders"]')
-        foldersSection?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
     }
   }
 
@@ -1780,6 +1928,14 @@ export function createProjectManagementView(
       return
     }
 
+    const showAllBtn = target?.closest<HTMLButtonElement>('[data-action="pm-show-all-folders"]')
+    if (showAllBtn) {
+      e.stopPropagation()
+      folderCategoryFilter = 'all'
+      renderFolders()
+      return
+    }
+
     const folderActionBtn = target?.closest<HTMLButtonElement>('[data-folder-action]')
     if (folderActionBtn) {
       e.stopPropagation()
@@ -1855,10 +2011,25 @@ export function createProjectManagementView(
     renderFolders()
   })
 
-  hideEmptyFoldersEl.addEventListener('change', () => {
-    hideEmptyFolders = hideEmptyFoldersEl.checked
-    renderFolders()
-  })
+  for (const btn of folderViewButtons) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.folderView
+      if (next === 'list' || next === 'cards') {
+        folderViewMode = next
+        renderFolders()
+      }
+    })
+  }
+
+  for (const pill of folderFilterPills) {
+    pill.addEventListener('click', () => {
+      const next = pill.dataset.folderFilter as FolderCategoryFilter | undefined
+      if (next) {
+        folderCategoryFilter = next
+        renderFolders()
+      }
+    })
+  }
 
   obraShowHistoryEl.addEventListener('change', () => {
     obraShowHistory = obraShowHistoryEl.checked
